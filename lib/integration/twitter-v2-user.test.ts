@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import { expect, test, vi } from 'vitest';
 
 import { config } from '@/config';
@@ -22,7 +24,11 @@ vi.mock('@/routes/twitter/api', () => {
     return { default: api, credentialsApi: api, hasCredentials: true };
 });
 
-const requestFeed = (routeParams: string) => route.handler({ req: { param: (key: string) => (key === 'id' ? 'writer' : routeParams) } } as unknown as Parameters<typeof route.handler>[0]);
+const requestFeed = async (routeParams: string) => {
+    const feed = await route.handler({ req: { param: (key: string) => (key === 'id' ? 'writer' : routeParams) } } as unknown as Parameters<typeof route.handler>[0]);
+    assert.ok(feed && 'item' in feed && feed.item);
+    return { ...feed, item: feed.item };
+};
 
 const feedOptions =
     'includeReplies=1&detail=1&readable=1&authorNameBold=1&showAuthorInTitle=1&showAuthorInDesc=1&showQuotedAuthorAvatarInDesc=1&showAuthorAvatarInDesc=1&showEmojiForRetweetAndReply=1&showRetweetTextInTitle=0&addLinkForPics=1&showTimestampInDescription=1&showQuotedInTitle=1&heightOfPics=150';
@@ -40,9 +46,10 @@ const withWebApi = async (run: () => Promise<void>) => {
 test('renders a feed URL copied with HTML-escaped separators exactly like the original URL', () =>
     withWebApi(async () => {
         const original = await requestFeed(feedOptions);
-        const reply = original.item.find((item) => item.link.endsWith('/status/200'));
-        expect(reply.description).toContain('<blockquote');
-        expect(reply.description.indexOf('direct parent')).toBeLessThan(reply.description.indexOf('thread root'));
+        const description = original.item.find((item) => item.link?.endsWith('/status/200'))?.description;
+        assert.ok(description);
+        expect(description).toContain('<blockquote');
+        expect(description.indexOf('direct parent')).toBeLessThan(description.indexOf('thread root'));
         expect(await requestFeed(feedOptions.replaceAll('&', '&amp;'))).toEqual(original);
     }));
 

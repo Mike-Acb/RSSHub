@@ -1,8 +1,10 @@
 import { config } from '@/config';
 import InvalidParameterError from '@/errors/types/invalid-parameter';
 import { fallback, queryToBoolean } from '@/utils/readable-social';
+import { parseDate, parseDateStrict } from '@/utils/time';
 
 import type api from '../api';
+import type { Article } from '../article';
 import { expandConversationContext } from './web-api';
 
 // Feed URLs copied from rendered XML keep `&amp;` separators, and copies of a wrapped terminal line gain line breaks.
@@ -37,7 +39,9 @@ export const mergeUserTimelines = <T extends { id_str?: string; conversation_id_
             const originalId = tweet.retweeted_status?.id_str || tweet.retweeted_status?.conversation_id_str;
             return !originalId || !merged.has(originalId);
         })
-        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+        .map((tweet) => ({ tweet, time: (parseDate(tweet.created_at) ?? parseDateStrict(tweet.created_at, 'ddd MMM DD HH:mm:ss ZZ YYYY'))?.epochMilliseconds }))
+        .toSorted((a, b) => (b.time ?? 0) - (a.time ?? 0))
+        .map(({ tweet }) => tweet);
 };
 
 export const getUserTimeline = async (client: Pick<typeof api, 'getUserTweets' | 'getUserTweetsAndReplies' | 'getUserTweet'>, id: string, params: { count?: number }, includeReplies: boolean, detail: boolean) => {
@@ -52,6 +56,7 @@ export const getUserTimeline = async (client: Pick<typeof api, 'getUserTweets' |
 
 interface QuotedStatus {
     user?: { name: string; screen_name: string; profile_image_url_https?: string };
+    article?: Article;
     full_text?: string;
     text?: string;
     id_str?: string;

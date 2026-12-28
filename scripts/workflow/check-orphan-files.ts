@@ -19,7 +19,8 @@ export const findOrphanFiles = async (): Promise<string[]> => {
             const absolute = path.join(entry.parentPath, entry.name);
             return { absolute, relative: path.relative(repoRoot, absolute).replaceAll('\\', '/') };
         })
-        .filter(({ relative }) => relative.startsWith('lib/') && relative !== 'lib/setup.test.ts');
+        // Integration suites exercise multiple modules and have no single source file to pair with.
+        .filter(({ relative }) => relative.startsWith('lib/') && !relative.startsWith('lib/integration/') && relative !== 'lib/setup.test.ts');
 
     const orphans = candidates
         .map(({ absolute, relative }) => {

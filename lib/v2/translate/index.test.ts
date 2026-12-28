@@ -183,7 +183,7 @@ describe('translate parameter', () => {
     test('skips a post that is only emoji after its author label', async () => {
         mockGemini();
         const description = "<a href='https://x.com/writer'><strong>Writer</strong></a>:&ensp;🔥🔥";
-        const data = { title: 'Feed', item: [{ description }] };
+        const data = { title: 'Feed', item: [{ title: '🔥🔥', description }] };
         await translateFeed(data, 'en');
         expect(geminiCalls).toHaveLength(0);
         expect(data.item[0].description).toBe(description);

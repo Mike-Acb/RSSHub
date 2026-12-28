@@ -41,7 +41,7 @@ interface ArticleEntity {
     type?: string;
     data?: { url?: string; markdown?: string; caption?: string; tweetId?: string; mediaItems?: Array<{ mediaId?: string }> };
 }
-interface Article {
+export interface Article {
     rest_id?: string;
     title?: string;
     preview_text?: string;
