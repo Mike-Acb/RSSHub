@@ -5,7 +5,7 @@ import { renderToString } from 'hono/jsx/dom/server';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:language?/:category?/:type?',
@@ -32,13 +32,13 @@ export const route: Route = {
 
 **Category**
 
-| Chinese subtitles AV | Censored       | Amateur          | Uncensored       | Asian self-timer | H comics     |
-| -------------------- | -------------- | ---------------- | ---------------- | ---------------- | ------------ |
-| chinese\\_list        | censored\\_list | amateurjav\\_list | uncensored\\_list | amateur\\_list    | hcomic\\_list |
+| Chinese subtitles AV | Censored      | Amateur         | Uncensored      | Asian self-timer | H comics    |
+| -------------------- | ------------- | --------------- | --------------- | ---------------- | ----------- |
+| chinese_list         | censored_list | amateurjav_list | uncensored_list | amateur_list     | hcomic_list |
 
-| Chinese subtitles AV random | Censored random  | Amateur random     | Uncensored random  | Asian self-timer random | H comics random |
-| --------------------------- | ---------------- | ------------------ | ------------------ | ----------------------- | --------------- |
-| chinese\\_random             | censored\\_random | amateurjav\\_random | uncensored\\_random | amateur\\_random         | hcomic\\_random  |
+| Chinese subtitles AV random | Censored random | Amateur random    | Uncensored random | Asian self-timer random | H comics random |
+| --------------------------- | --------------- | ----------------- | ----------------- | ----------------------- | --------------- |
+| chinese_random              | censored_random | amateurjav_random | uncensored_random | amateur_random          | hcomic_random   |
 
 **Server**
 

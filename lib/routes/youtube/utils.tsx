@@ -1,10 +1,11 @@
 import { youtube as googleYoutube } from '@googleapis/youtube';
+import { escapeText } from 'entities';
 import { raw } from 'hono/html';
 import { renderToString } from 'hono/jsx/dom/server';
 
 import { config } from '@/config';
 
-import { exec, youtubeOAuth2Client } from './api/google';
+import { exec, youtubeOAuth2Client } from './api/google-client';
 
 export const getPlaylistItems = (id, part, cache) =>
     cache.tryGet(
@@ -63,8 +64,8 @@ export const getVideos = (id, part, cache) =>
         return res;
     });
 export const getThumbnail = (thumbnails) => thumbnails.maxres || thumbnails.standard || thumbnails.high || thumbnails.medium || thumbnails.default;
-export const formatDescription = (description) => description?.replaceAll(/\r\n|\r|\n/g, '<br>');
-export const renderYoutube = (embed, videoId, img, description) =>
+export const formatDescription = (description) => description && escapeText(description).replaceAll(/\r\n|\r|\n/g, '<br>');
+export const renderYoutube = (embed, videoId, img?, description?) =>
     renderToString(
         <>
             {embed ? (
@@ -79,7 +80,7 @@ export const renderYoutube = (embed, videoId, img, description) =>
                     referrerpolicy="strict-origin-when-cross-origin"
                 />
             ) : (
-                <img src={img?.url ?? ''} />
+                <img src={typeof img === 'string' ? img : (img?.url ?? '')} />
             )}
             <br />
             {description ? <>{raw(description)}</> : null}
@@ -98,7 +99,7 @@ export const getSubscriptions = async (part, cache) => {
 
     return cache.tryGet('youtube:getSubscriptions', () => getSubscriptionsRecusive(part), config.cache.routeExpire, false);
 };
-export async function getSubscriptionsRecusive(part, nextPageToken?) {
+async function getSubscriptionsRecusive(part, nextPageToken?) {
     const res = await googleYoutube('v3').subscriptions.list({
         auth: youtubeOAuth2Client,
         part,

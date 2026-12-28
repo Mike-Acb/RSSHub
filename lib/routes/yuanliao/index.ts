@@ -5,11 +5,12 @@ import type { Context } from 'hono';
 import type { Data, DataItem, Language, Route } from '@/types';
 import { ViewType } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
-export const handler = async (ctx: Context): Promise<Data> => {
+const handler = async (ctx: Context): Promise<Data> => {
     const { tag } = ctx.req.param();
-    const limit = Number(ctx.req.query('limit') ?? '30');
+    const limit = getRouteLimit(ctx, 30);
 
     const baseUrl = 'https://yuanliao.info';
     const apiUrl: string = new URL('api/discussions', baseUrl).href;
@@ -27,7 +28,9 @@ export const handler = async (ctx: Context): Promise<Data> => {
             'page[offset]': '',
         },
     });
-
+    if (!Array.isArray(response?.data) || !Array.isArray(response?.included)) {
+        throw new TypeError('Yuanliao discussions API did not return forum data. Check whether the upstream site has moved or is blocking access.');
+    }
     const includedMap = new Map<string, any>();
     for (const item of response.included) {
         includedMap.set(`${item.type}-${item.id}`, item);

@@ -1,10 +1,12 @@
+import type { CheerioAPI } from 'cheerio';
 import { load } from 'cheerio';
 import type { Context } from 'hono';
+import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const host = 'https://aerospace.xmu.edu.cn';
 
@@ -32,7 +34,35 @@ export const route: Route = {
 | :------: | :--------: | :--------: |
 |   tzgg   |    bksjw   |    yjsjw   |`,
 };
-
+function parseArticleContent($: CheerioAPI, link: string) {
+    const body = $('.v_news_content');
+    const description = body.html();
+    const seen = new Set(
+        body
+            .find('a[href]')
+            .toArray()
+            .map((element) => new URL($(element).attr('href')!, link).href)
+    );
+    const attachments = $('<ul class="rsshub-attachments"></ul>');
+    $('a[href*="/system/_content/download.jsp"]').each((_, element) => {
+        const anchor = $(element);
+        const url = new URL(anchor.attr('href')!, link);
+        if (seen.has(url.href)) {
+            return;
+        }
+        seen.add(url.href);
+        const attachmentWrapper1 = $('<li></li>');
+        const attachmentAnchor1 = $('<a></a>').attr('href', url.href).text(anchor.text());
+        attachmentWrapper1.append(attachmentAnchor1);
+        attachments.append(attachmentWrapper1);
+    });
+    return description + (attachments.children().length ? $.html(attachments) : '');
+}
+async function fetchArticleContent(link: string): Promise<Pick<DataItem, 'description'>> {
+    const detailResponse = await ofetch(link);
+    const content = load(detailResponse);
+    return { description: parseArticleContent(content, link) };
+}
 async function handler(ctx: Context) {
     const { type } = ctx.req.param();
 
@@ -42,26 +72,28 @@ async function handler(ctx: Context) {
 
     const list = $('.ej_list ul li')
         .toArray()
-        .map((item): DataItem & { link: string } => {
-            const $item = $(item);
-            const $a = $item.find('a');
-            return {
-                title: $a.attr('title') ?? '',
-                link: new URL($a.attr('href')!, link).href,
-                pubDate: parseDate($item.find('.sj').text(), 'YYYY-MM-DD'),
-            };
-        });
-
-    const items = await Promise.all(
-        list.map((item) =>
-            cache.tryGet(item.link, async () => {
-                const detailResponse = await ofetch(item.link);
-                const content = load(detailResponse);
-
-                item.description = content('.v_news_content').html();
-                return item;
-            })
-        )
+        .map(
+            (
+                item
+            ): DataItem & {
+                link: string;
+            } => {
+                const $item = $(item);
+                const $a = $item.find('a');
+                return {
+                    title: $a.attr('title') ?? '',
+                    link: new URL($a.attr('href')!, link).href,
+                    pubDate: parseDate($item.find('.sj').text(), 'YYYY-MM-DD', 8),
+                };
+            }
+        );
+    const items = await pMap(
+        list,
+        async (item) => {
+            const detail = await cache.tryGet(`xmu:aero:article:${item.link}`, () => fetchArticleContent(item.link));
+            return { ...item, description: detail.description };
+        },
+        { concurrency: 3 }
     );
 
     return {

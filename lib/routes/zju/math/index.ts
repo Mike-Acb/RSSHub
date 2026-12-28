@@ -1,11 +1,11 @@
 import { load } from 'cheerio';
 import type { Context } from 'hono';
+import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 const base = 'http://www.math.zju.edu.cn/';
 
@@ -53,7 +53,7 @@ async function fetchNewsItemsByCategory(categoryId: string): Promise<NewsItem[]>
                 item: {
                     title,
                     link: new URL(link, base).href,
-                    pubDate: timezone(parseDate(dateText), 8),
+                    pubDate: parseDate(dateText, 8),
                 },
                 intranetOnly,
             };
@@ -67,34 +67,34 @@ async function enrichNewsItemWithDetails(item: NewsItem, refererUrl: string): Pr
     if (item.intranetOnly || !dataItem.link) {
         return dataItem;
     }
-
-    return await cache.tryGet(dataItem.link, async () => {
-        try {
+    try {
+        const details = await cache.tryGet(`zju:math:details:${dataItem.link}`, async () => {
             const response = await got({
                 method: 'get',
                 url: dataItem.link,
-                headers: {
-                    Referer: refererUrl,
-                },
+                headers: { Referer: refererUrl },
             });
 
             const $ = load(response.data);
-            const description = $('.wp_articlecontent').html();
-            const infoText = $('.item_info').text();
-            const [, author, pubDate] = infoText.match(/来源：([\s\S]*?)发布时间：(\d{4}-\d{2}-\d{2})/) ?? [];
-
-            dataItem.description = description;
-            dataItem.author = author;
-
-            if (pubDate) {
-                dataItem.pubDate = timezone(parseDate(pubDate), 8);
+            const article = $('.wp_articlecontent');
+            if (!article.length) {
+                throw new Error('Article content is unavailable; the source may require a campus connection or login.');
             }
 
-            return dataItem;
-        } catch {
-            return dataItem;
-        }
-    });
+            const [, author, pubDate] =
+                $('.item_info')
+                    .text()
+                    .match(/来源：([\s\S]*?)发布时间：(\d{4}-\d{2}-\d{2})/) ?? [];
+            return {
+                description: article.html(),
+                author,
+                ...(pubDate && { pubDate: parseDate(pubDate, 8) }),
+            };
+        });
+        return { ...dataItem, ...details };
+    } catch {
+        return dataItem;
+    }
 }
 
 export const route: Route = {
@@ -124,13 +124,13 @@ async function handler(ctx: Context) {
     const categoryInfo = categoryMap.get(type);
 
     if (!categoryInfo) {
-        const validTypes = [...categoryMap.keys().toArray()].join(', ');
+        const validTypes = categoryMap.keys().toArray().join(', ');
         throw new Error(`Invalid type: ${type}. Valid types are: ${validTypes}`);
     }
 
     const categoryUrl = new URL(categoryInfo.id, base).href;
     const newsItems = await fetchNewsItemsByCategory(categoryInfo.id);
-    const items = await Promise.all(newsItems.map((item) => enrichNewsItemWithDetails(item, categoryUrl)));
+    const items = await pMap(newsItems, (item) => enrichNewsItemWithDetails(item, categoryUrl), { concurrency: 3 });
 
     return {
         title: categoryInfo.title,

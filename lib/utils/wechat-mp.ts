@@ -10,6 +10,7 @@
  * lib/routes/nua/utils
  * lib/routes/hrbeu
  * lib/routes/freewechat
+ * lib/routes/chinanzxh
  *
  * If your new route is not in the above folders, please add it to the list.
  *
@@ -32,7 +33,7 @@ import type { Element } from 'domhandler';
 import cache from '@/utils/cache';
 import logger from '@/utils/logger';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 class WeChatMpError extends Error {
     constructor(message: string) {
@@ -334,6 +335,8 @@ const genVideoSrc = (videoId: string) => {
     return `https://v.qq.com/txp/iframe/player.html?${newSearchParams.toString()}`;
 };
 
+const isHtmlString = (html?: string | Cheerio<Element>): html is string => typeof html === 'string';
+
 /**
  * Articles from WeChat MP have weird formats, this function is used to fix them.
  *
@@ -346,7 +349,7 @@ const genVideoSrc = (videoId: string) => {
  * @return {string} - The fixed html, a string.
  */
 const fixArticleContent = (html?: string | Cheerio<Element>, skipImg = false): string => {
-    const htmlResult = (typeof html === 'string' ? html : html?.html()) || '';
+    const htmlResult = (isHtmlString(html) ? html : html?.html()) || '';
     if (!htmlResult) {
         return '';
     }
@@ -398,8 +401,8 @@ const fixArticleContent = (html?: string | Cheerio<Element>, skipImg = false): s
         }
 
         const width_ = Math.min(Number.parseInt(width), 677);
-        $iframe.attr('width', width_.toString());
-        $iframe.attr('height', (width_ / Number(ratio)).toString());
+        $iframe.attr('width', String(width_));
+        $iframe.attr('height', String(width_ / Number(ratio)));
     });
     // fix section
     $('section').each((_, section) => {
@@ -483,7 +486,7 @@ type WeChatMpPage = {
     author: string;
     description: string;
     summary: string;
-    pubDate?: Date;
+    pubDate?: Temporal.Instant;
     mpName?: string;
     enclosure_url?: string;
     itunes_duration?: string | number;

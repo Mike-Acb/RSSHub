@@ -4,7 +4,8 @@ import { renderToString } from 'hono/jsx/dom/server';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { formatDate, parseDate } from '@/utils/time';
 
 import { KEMONO_API_URL, KEMONO_ASSETS_URL, KEMONO_ROOT_URL, MIME_TYPE_MAP } from './const';
 import type { DiscordMessage, KemonoFile, KemonoPost } from './types';
@@ -115,17 +116,19 @@ async function fetchUserProfile(source: string, userId: string): Promise<string>
     try {
         const profileUrl = `${KEMONO_API_URL}/${source}/user/${userId}/profile`;
         const response = await got({ method: 'get', url: profileUrl, headers });
-        return response.data.name || 'Unknown User';
+        return response.data.name;
     } catch {
-        return 'Unknown User';
+        return '';
     }
 }
 
 function processPostFiles(post: KemonoPost): KemonoFile[] {
     const files: KemonoFile[] = [];
+    const filePaths = new Set<string>();
 
     const file: KemonoAttachment | undefined = post.file;
     if (file?.path) {
+        filePaths.add(file.path);
         files.push({
             name: file.name || 'Unnamed File',
             path: file.path,
@@ -135,13 +138,16 @@ function processPostFiles(post: KemonoPost): KemonoFile[] {
 
     const attachments: KemonoAttachment[] = post.attachments ?? [];
     for (const attachment of attachments) {
-        if (attachment.path) {
-            files.push({
-                name: attachment.name || 'Unnamed Attachment',
-                path: attachment.path,
-                extension: extractFileExtension(attachment.path),
-            });
+        if (!attachment.path || filePaths.has(attachment.path)) {
+            continue;
         }
+
+        filePaths.add(attachment.path);
+        files.push({
+            name: attachment.name || 'Unnamed Attachment',
+            path: attachment.path,
+            extension: extractFileExtension(attachment.path),
+        });
     }
 
     return files;
@@ -162,7 +168,7 @@ function generateEnclosureInfo(htmlContent: string): { enclosure_url?: string; e
         }
 
         const extension = extractFileExtension(src);
-        const mimeType = MIME_TYPE_MAP[extension as keyof typeof MIME_TYPE_MAP];
+        const mimeType = Object.entries(MIME_TYPE_MAP).find(([ext]) => ext === extension)?.[1];
 
         if (!mimeType) {
             return;
@@ -221,7 +227,7 @@ const renderPostFiles = (post: KemonoPost & { files?: KemonoFile[] }) =>
                 if (['m4a', 'mp3', 'ogg'].includes(extension)) {
                     return (
                         <audio controls>
-                            <source src={mediaUrl} type={`audio/${typeSuffix}`} />
+                            <source src={mediaUrl} type={extension === 'mp3' ? MIME_TYPE_MAP.mp3 : extension === 'm4a' ? MIME_TYPE_MAP.m4a : 'audio/ogg'} />
                         </audio>
                     );
                 }
@@ -284,13 +290,12 @@ async function processDiscordMessages(channels: any[], limit: number) {
 
 function processAnnouncements(announcements: any[], authorName: string, source: string, userId: string, limit: number) {
     return announcements.slice(0, limit).map((announcement) => {
-        const rawDate = announcement.published || announcement.added;
-        const displayDate = parseDate(rawDate);
+        const displayDate = parseDate(announcement.published || announcement.added);
 
         return {
-            title: `Announcement from ${displayDate.toDateString()}`,
+            title: `Announcement from ${formatDate(displayDate!, 'ddd MMM DD YYYY')}`,
             description: `<div>${announcement.content || ''}</div>`,
-            author: authorName,
+            author: authorName || undefined,
             pubDate: displayDate,
             guid: `kemono:${source}:${userId}:announcement:${announcement.hash}`,
             link: `${KEMONO_ROOT_URL}/${source}/user/${userId}/announcements`,
@@ -305,7 +310,7 @@ function processFancards(fancards: any[], authorName: string, source: string, us
         return {
             title: `Fancard ${fancard.id}`,
             description: `<img src="${imageUrl}" alt="Fancard ${fancard.id}" />`,
-            author: authorName,
+            author: authorName || undefined,
             pubDate: parseDate(fancard.added),
             guid: `kemono:${source}:${userId}:fancard:${fancard.id}`,
             link: imageUrl,
@@ -317,14 +322,15 @@ function processFancards(fancards: any[], authorName: string, source: string, us
 
 function processPosts(posts: KemonoPost[], authorName: string, limit: number) {
     return posts
-        .filter((post) => post.content || post.attachments)
+        .filter((post) => post.content || post.substring || post.attachments)
         .slice(0, limit)
         .map((post) => {
             const files = processPostFiles(post);
             const postWithFiles = { ...post, files };
 
             const filesHtml = renderPostFiles(postWithFiles);
-            let description = post.content ? `<div>${post.content}</div>` : '';
+            const content = post.content || post.substring;
+            let description = content ? `<div>${content}</div>` : '';
 
             const $ = load(description);
             const kemonoFileElements = load(filesHtml)('img, a, audio, video')
@@ -352,7 +358,7 @@ function processPosts(posts: KemonoPost[], authorName: string, limit: number) {
             return {
                 title: post.title || 'Untitled Post',
                 description,
-                author: authorName,
+                author: authorName || undefined,
                 pubDate: parseDate(post.published),
                 guid: `kemono:${post.service}:${post.user}:post:${post.id}`,
                 link: `${KEMONO_ROOT_URL}/${post.service}/user/${post.user}/post/${post.id}`,
@@ -362,7 +368,7 @@ function processPosts(posts: KemonoPost[], authorName: string, limit: number) {
 }
 
 async function handler(ctx) {
-    const limit = ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 25;
+    const limit = getRouteLimit(ctx, 25);
     const source = ctx.req.param('source') || 'posts';
     const userId = ctx.req.param('id');
     const contentType = ctx.req.param('type');

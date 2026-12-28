@@ -1,6 +1,22 @@
-import { config } from '@/config';
+import type { Response } from 'patchright';
+
+import CaptchaError from '@/errors/types/captcha';
 import type { Data, Route } from '@/types';
-import playwright from '@/utils/playwright';
+import { getPlaywrightPage } from '@/utils/playwright';
+
+const isUserInfoResponse = (response: Response) => response.ok() && new URL(response.url()).pathname.startsWith('/live_api/baseuser/userinfo/byid');
+
+async function getUserInfo(response: Response): Promise<{ name?: string; requiresCaptcha: boolean } | undefined> {
+    try {
+        const { data } = await response.json();
+        return { name: data?.userInfo?.name, requiresCaptcha: data?.result === 400002 };
+    } catch {
+        // Optional user-info responses must not replace the main profile response.
+        return;
+    }
+}
+
+const allowedResourceTypes = new Set(['document', 'script', 'xhr', 'fetch']);
 
 export const route: Route = {
     name: 'Profile',
@@ -20,70 +36,67 @@ export const route: Route = {
     description: `::: tip
 The profile page of the user, which contains the user's information, videos, and other information.
 :::`,
+    features: { requirePuppeteer: true },
     handler,
 };
 
 async function handler(ctx) {
     const { principalId } = ctx.req.param();
-    const context = await playwright();
-    const page = await context.newPage();
-
-    let retryCount = 0;
-    let userInfo;
-    const { promise, resolve } = Promise.withResolvers<any>();
-    await page.route('**/*', (route) => {
-        const resourceType = route.request().resourceType();
-        if (['image', 'media', 'font', 'stylesheet', 'ping'].includes(resourceType)) {
-            route.abort();
-        } else {
-            route.continue();
-        }
-    });
-    page.on('response', async (res) => {
-        if (res.ok() && res.url().includes('/live_api/profile/public')) {
-            const resData = await res.json();
-            if (resData.data.list.length > 0) {
-                resolve(resData.data);
-            } else {
-                if (retryCount > config.requestRetry) {
-                    resolve({});
-                }
-                setTimeout(() => {
-                    page.reload();
-                    retryCount++;
-                }, 3000);
+    // The default browser closes 30s after launch, before the 30s wait below can time out, so own its lifetime
+    const { page, destroy } = await getPlaywrightPage('https://www.kuaishou.com', { noGoto: true, closeTimeout: 0 });
+    try {
+        await page.route('**/*', (route) => (allowedResourceTypes.has(route.request().resourceType()) ? route.continue() : route.abort()));
+        await page.goto('https://www.kuaishou.com', {
+            waitUntil: 'domcontentloaded',
+        });
+        let userInfoResponse: Response | undefined;
+        page.on('response', (response) => {
+            if (isUserInfoResponse(response)) {
+                userInfoResponse = response;
             }
-        } else if (res.ok() && res.url().includes('/live_api/baseuser/userinfo/byid')) {
-            // principalId
-            const resData = await res.json();
-            userInfo = resData.data.userInfo;
+        });
+        const [response] = await Promise.all([
+            page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname.startsWith('/live_api/profile/public'), { timeout: 30000 }),
+            page.goto(`https://live.kuaishou.com/profile/${principalId}`, { waitUntil: 'domcontentloaded' }),
+        ]);
+        const resData = (await response.json()).data;
+        const empty = resData?.list?.length === 0;
+        // The works list can arrive first. Only delay an empty feed to check for a challenge.
+        if (empty && !userInfoResponse) {
+            try {
+                userInfoResponse = await page.waitForResponse(isUserInfoResponse, { timeout: 5000 });
+            } catch (error) {
+                if (!(error instanceof Error && error.name === 'TimeoutError')) {
+                    throw error;
+                }
+            }
         }
-    });
-    await page.goto('https://www.kuaishou.com', {
-        waitUntil: 'domcontentloaded',
-    });
-    await page.goto(`https://live.kuaishou.com/profile/${principalId}`);
-    const resData = await promise;
+        const userInfo = userInfoResponse && (await getUserInfo(userInfoResponse));
+        if (empty && userInfo?.requiresCaptcha) {
+            throw new CaptchaError('快手要求完成验证码验证，暂时无法获取作品，请稍后再试');
+        }
 
-    await context.close();
-    const data: Data = {
-        title: userInfo?.name ?? `${principalId}的作品 - 快手`,
-        // description: JSON.stringify(resData),
-        item:
-            resData?.list?.map((item) => ({
-                // title: '',
-                author: item.author.name,
-                description: `<video controls preload="metadata" poster="${item.poster}">
+        const data: Data = {
+            title: userInfo?.name ?? `${principalId}的作品 - 快手`,
+            // description: JSON.stringify(resData),
+            item:
+                resData?.list?.map((item) => ({
+                    // title: '',
+                    author: item.author.name,
+                    description: `<video controls preload="metadata" poster="${item.poster}">
                     <source src="${item.playUrl}" type="video/mp4">
                 </video>`,
-                // link: '',
-                id: item.id,
-                guid: item.id,
-                banner: item.poster,
-                media: {
-                    content: { url: item.playUrl },
-                },
-            })) || [],
-    };
-    return data;
+                    // link: '',
+                    id: item.id,
+                    guid: item.id,
+                    banner: item.poster,
+                    media: {
+                        content: { url: item.playUrl },
+                    },
+                })) || [],
+        };
+        return data;
+    } finally {
+        await destroy();
+    }
 }

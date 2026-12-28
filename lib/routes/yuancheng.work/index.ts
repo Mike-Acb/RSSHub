@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:caty?',
@@ -13,7 +13,7 @@ export const route: Route = {
     radar: [
         {
             source: ['yuancheng.work/:caty'],
-            target: (_, url) => (url ? `/yuancheng.work/${/\w+-(\w+)-\w+/.exec(url)![1]}` : '/yuancheng.work'),
+            target: (_, url) => (url ? `/yuancheng.work/${/(?:^|\/)remote-([a-z]+)-jobs(?:[/?#]|$)/.exec(url)?.[1] ?? 'all'}` : '/yuancheng.work'),
         },
     ],
     name: 'Remote.work Job Information',
@@ -25,11 +25,9 @@ export const route: Route = {
 };
 
 const rootUrl = 'https://yuancheng.work/';
-
 async function handler(ctx: Context) {
     const { caty = 'all' } = ctx.req.param();
     const limit = Number(ctx.req.query('limit') ?? 10);
-
     let category;
     if (caty !== 'all') {
         const slug = `remote-${caty}-jobs`;
@@ -57,7 +55,7 @@ async function handler(ctx: Context) {
         link: post.link,
         guid: post.guid.rendered,
         description: post.content.rendered,
-        pubDate: parseDate(post.date_gmt),
+        pubDate: parseDate(post.date_gmt, 0),
         author: post._embedded.author.map((author) => author.name).join(', '),
         category: post._embedded['wp:term'].flat().map((term) => term.name),
     }));

@@ -7,7 +7,8 @@ import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'https://petapixel.com';
 
@@ -84,7 +85,7 @@ export const route: Route = {
 
 async function handler(ctx) {
     const categorySlug = ctx.req.param('category');
-    const limit = Number(ctx.req.query('limit')) || 20;
+    const limit = Math.min(getRouteLimit(ctx, 20), 100);
 
     const category = categorySlug
         ? await cache.tryGet(`petapixel:category:${categorySlug}`, async () => {
@@ -137,6 +138,7 @@ async function handler(ctx) {
         title: category ? `PetaPixel - ${category.name}` : 'PetaPixel',
         link: category?.link ?? baseUrl,
         description: 'Photography and camera news, reviews and inspiration.',
+        language: 'en' as const,
         item: items,
     };
 }

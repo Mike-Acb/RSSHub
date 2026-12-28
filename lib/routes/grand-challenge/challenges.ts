@@ -21,7 +21,8 @@ async function handler() {
     return {
         title: 'Grand-Challenge-challenges',
         link,
-        item: $('.equal-height .card')
+        language: 'en' as const,
+        item: $('.gc-card')
             .toArray()
             .map((item) => {
                 const $item = $(item);

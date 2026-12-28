@@ -1,9 +1,10 @@
 import { load } from 'cheerio';
+import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const baseUrl = 'https://jwc.xidian.edu.cn';
 
@@ -46,9 +47,10 @@ async function handler(ctx) {
             };
         });
 
-    items = await Promise.all(
-        items.map((item) =>
-            cache.tryGet(item.link!, async () => {
+    items = await pMap(
+        items,
+        async (item) => {
+            const detail = await cache.tryGet(`xidian:jwc:content:v1:${item.link}`, async () => {
                 const detailResponse = await got(item.link, {
                     headers: {
                         referer: url,
@@ -56,10 +58,11 @@ async function handler(ctx) {
                 });
                 const content = load(detailResponse.data);
                 content('.tit, .zd, #div_vote_id').remove();
-                item.description = content('.con').html();
-                return item;
-            })
-        )
+                return { description: content('.con').html() };
+            });
+            return { ...item, ...detail };
+        },
+        { concurrency: 3, stopOnError: false }
     );
 
     return {

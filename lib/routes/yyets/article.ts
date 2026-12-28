@@ -5,7 +5,7 @@ import type { Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const baseURL = 'https://www.yysub.cc';
 
@@ -47,9 +47,9 @@ export const route: Route = {
     maintainers: ['wb121017405'],
     url: 'www.yysub.cc/article',
     handler,
-    description: `| 全部 | 影视资讯 | 收视快报 | 人人影评  | 人人剧评  | 新剧评测    | 片单推荐 |
-| ---- | -------- | -------- | --------- | --------- | ----------- | -------- |
-|      | news     | report   | m\\_review | t\\_review | new\\_review | recom    |`,
+    description: `| 全部 | 影视资讯 | 收视快报 | 人人影评 | 人人剧评 | 新剧评测   | 片单推荐 |
+| ---- | -------- | -------- | -------- | -------- | ---------- | -------- |
+|      | news     | report   | m_review | t_review | new_review | recom    |`,
 };
 
 async function handler(ctx) {
@@ -74,23 +74,21 @@ async function handler(ctx) {
 
             const meta = $item.find('.fl-info .meta');
             const date = meta.text().match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)?.[0];
-            return [
-                {
-                    title: titleLink.text(),
-                    link: new URL(href, url).href,
-                    // Retain the GUID used by existing subscriptions before the domain change.
-                    guid: new URL(href, 'https://yysub.net').href,
-                    author: meta.find('a').text(),
-                    pubDate: date ? parseDate(`${date.replace(' ', 'T')}:00+08:00`) : undefined,
-                    category: $item.find('.fl-img .corner').text() || undefined,
-                },
-            ];
+            return {
+                title: titleLink.text(),
+                link: new URL(href, url).href,
+                // Retain the GUID used by existing subscriptions before the domain change.
+                guid: new URL(href, 'https://yysub.net').href,
+                author: meta.find('a').text(),
+                pubDate: date ? parseDate(`${date.replace(' ', 'T')}:00+08:00`) : undefined,
+                category: $item.find('.fl-img .corner').text() || undefined,
+            };
         });
 
     const item = await pMap(
         items,
         async (entry) => {
-            const description = await cache.tryGet(entry.link, async () => {
+            const description = await cache.tryGet(`yyets:article:description:${entry.link}`, async () => {
                 const detailResponse = await got(entry.link);
                 const content = load(detailResponse.data)('.information-con');
                 content.find('.ad, script').remove();

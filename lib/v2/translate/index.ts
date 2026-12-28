@@ -5,8 +5,8 @@ import ConfigNotFoundError from '@/errors/types/config-not-found';
 import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Data } from '@/types';
 import cache from '@/utils/cache';
+import { md5 } from '@/utils/hash';
 import logger from '@/utils/logger';
-import md5 from '@/utils/md5';
 
 import { insertTranslation, needsTranslation, splitSegments } from './bilingual';
 import { GeminiOutputError, geminiSettings, translateWithGemini } from './gemini';

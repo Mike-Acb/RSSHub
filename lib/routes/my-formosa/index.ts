@@ -1,10 +1,10 @@
 import { load } from 'cheerio';
+import pMap from 'p-map';
 
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/',
@@ -21,50 +21,58 @@ export const route: Route = {
     },
     radar: [
         {
-            source: ['m.my-formosa.com.tw/'],
+            source: ['my-formosa.com.tw/'],
         },
     ],
     name: '首頁',
     maintainers: ['dzx-dzx'],
     handler,
-    url: 'm.my-formosa.com.tw',
+    url: 'my-formosa.com.tw',
 };
 
 async function handler() {
-    const rootUrl = 'https://m.my-formosa.com.tw';
+    const rootUrl = 'https://my-formosa.com.tw';
 
-    const res = await ofetch(rootUrl);
+    // Other languages are redirected to /en, which labels the sections in English
+    const res = await ofetch(rootUrl, { headers: { 'Accept-Language': 'zh-TW' } });
     const $ = load(res);
 
-    const items = await Promise.all(
-        $('ul.local-list li .cont h1 a')
+    const links = new Set(
+        $('a[href^="/article/"]')
             .toArray()
-            .map((item) => {
-                const $item = $(item);
+            .map((item) => new URL($(item).attr('href')!, rootUrl).href)
+    );
 
-                const title = $item.text();
-                const link = new URL($item.attr('href')!, rootUrl).href;
+    const items = await pMap(
+        links,
+        (link) =>
+            cache.tryGet(link, async () => {
+                const res = await ofetch(link);
+                const $ = load(res);
 
-                return cache.tryGet(link, async () => {
-                    const res = await ofetch(link);
-                    const $ = load(res);
+                const article = $('article');
+                const pubDate = article.find('time').attr('datetime');
+                const media = $.html(article.find('h1 ~ div > img'));
+                const summary = $.html(article.find('h1 ~ blockquote'));
+                const content = article
+                    .find('.prose')
+                    .toArray()
+                    .map((element) => $(element).html())
+                    .join('');
 
-                    const pubDate = $('.news_header .info')
-                        .text()
-                        .match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)?.[0];
-                    const media = $.html($('.news_header > img, .news_header > .media'));
-                    const summary = $.html($('.product > h2'));
-
-                    return {
-                        title,
-                        link,
-                        author: $('.cont h1 a').text(),
-                        category: [$('.story_header button').text()],
-                        pubDate: pubDate ? timezone(parseDate(pubDate), 8) : undefined,
-                        description: media + summary + ($('.body').html() ?? ''),
-                    };
-                });
-            })
+                return {
+                    title: article.find('h1').text(),
+                    link,
+                    author: article.find('a[href^="/author/"]').text(),
+                    category: article
+                        .find('a[href^="/category/"]')
+                        .toArray()
+                        .map((element) => $(element).text()),
+                    pubDate: pubDate ? parseDate(pubDate) : undefined,
+                    description: media + summary + content,
+                };
+            }),
+        { concurrency: 6 }
     );
 
     return {

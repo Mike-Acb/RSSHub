@@ -3,8 +3,7 @@ import { load } from 'cheerio';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:area?/:type?',
@@ -52,7 +51,7 @@ async function handler(ctx) {
         .map((item) => ({
             title: item.infoTitle,
             author: item.quoteFrom,
-            pubDate: timezone(parseDate(item.infoStartTime), 8),
+            pubDate: parseDate(item.infoStartTime, 8),
             link: `${rootUrl}/${area}/n/w/info/${item.infoCentreId}`,
         }));
 
@@ -66,6 +65,14 @@ async function handler(ctx) {
                 const content = load(detailResponse.data);
 
                 item.description = content('.info-content').html();
+
+                // The list returns a time that changes between requests; the page shows the real one next to the view count.
+                const dateMatch = content('.horn-txt p')
+                    .text()
+                    .match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+                if (dateMatch) {
+                    item.pubDate = parseDate(dateMatch[0], 'YYYY-MM-DD HH:mm', 8);
+                }
 
                 return item;
             })

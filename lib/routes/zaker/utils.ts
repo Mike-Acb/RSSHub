@@ -7,7 +7,7 @@ import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
 import logger from '@/utils/logger';
 import ofetch from '@/utils/ofetch';
-import { parseRelativeDate } from '@/utils/parse-date';
+import { parseRelativeDate } from '@/utils/time';
 
 const hints = ['globalThis', 'headless', 'languages', 'permHook', 'vendor', 'webDriverValue', 'webdriver'];
 export const baseUrl = 'https://www.myzaker.com';
@@ -162,7 +162,7 @@ export const parseList = ($: CheerioAPI): DataItem[] => {
     return winPageData.data.article.map((item) => ({
         title: item.title,
         description: item.desc,
-        link: 'https:' + item.url,
+        link: new URL(item.url, baseUrl).href,
         author: item.author_name,
         pubDate: parseRelativeDate(item.date, 'MM月DD日'),
         category: item.tag.map((t) => t.tag),

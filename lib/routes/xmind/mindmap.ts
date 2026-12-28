@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/mindmap/:lang?',
@@ -27,7 +27,7 @@ async function handler(ctx: Context) {
         link: 'https://www.xmind.net/share',
         item: response.mapList.map((item) => ({
             title: item.topic,
-            link: `https://www.xmind.net/${item.id}`,
+            link: `https://www.xmind.net/m/${item.id}`,
             description: `<img src="${item.previewUrl}">`,
             pubDate: parseDate(item.created),
             author: item.profileName,

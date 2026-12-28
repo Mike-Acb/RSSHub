@@ -31,8 +31,9 @@ export const route: Route = {
 };
 
 async function handler(ctx: Context): Promise<Data> {
-    const cityCode = Number.parseInt(ctx.req.param('cityCode')!).toString();
-    const showStyle = Number.parseInt(ctx.req.param('showStyle')!).toString();
+    const cityCode = String(Number.parseInt(ctx.req.param('cityCode')!));
+    const style = ctx.req.param('showStyle');
+    const showStyle = style ? String(Number.parseInt(style)) : undefined;
     const items = await fetchActivityList({
         cityCode,
         showStyle,

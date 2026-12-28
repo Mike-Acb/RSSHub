@@ -2,6 +2,7 @@ import { renderToString } from 'hono/jsx/dom/server';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
+import { toISOString, toRFC822 } from '@/utils/time';
 
 const renderDescription = (image, description, src) =>
     renderToString(
@@ -52,9 +53,6 @@ async function handler(ctx) {
 
     const response = await ofetch.raw('https://music.163.com/api/user/playlist', {
         method: 'POST',
-        headers: {
-            Referer: 'https://music.163.com/',
-        },
         body: new URLSearchParams({
             uid,
             limit: '1000',
@@ -66,9 +64,7 @@ async function handler(ctx) {
 
     const playlist = response._data.playlist || [];
 
-    const creator = (playlist[0] || {}).creator;
-
-    const { nickname, signature, avatarUrl } = creator;
+    const { nickname, signature, avatarUrl } = (playlist[0] || {}).creator;
 
     return {
         title: `${nickname} 的所有歌单`,
@@ -87,9 +83,9 @@ async function handler(ctx) {
             return {
                 title: pl.name,
                 link: src,
-                pubDate: new Date(pl.createTime).toUTCString(),
-                published: new Date(pl.createTime).toISOString(),
-                updated: new Date(pl.updateTime).toISOString(),
+                pubDate: toRFC822(Temporal.Instant.fromEpochMilliseconds(pl.createTime)),
+                published: toISOString(Temporal.Instant.fromEpochMilliseconds(pl.createTime)),
+                updated: toISOString(Temporal.Instant.fromEpochMilliseconds(pl.updateTime)),
                 author: pl.creator.nickname,
                 description: html,
                 content: { html },

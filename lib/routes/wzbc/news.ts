@@ -1,14 +1,17 @@
 import type { CheerioAPI } from 'cheerio';
 import { load } from 'cheerio';
 import type { Context } from 'hono';
+import pMap from 'p-map';
 
-import type { Route } from '@/types';
+import type { DataItem, Route } from '@/types';
+import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDateStrict } from '@/utils/time';
 
 const host = 'https://www.wzbc.edu.cn';
-
+function parseSourceDate(value: string) {
+    return parseDateStrict(value, value.length === 10 ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss', 8);
+}
 const parserAbb = ($: CheerioAPI) => ({
     title: $('title').text(),
     item: $('.pro-con.list li')
@@ -20,7 +23,7 @@ const parserAbb = ($: CheerioAPI) => ({
             return {
                 title: a.text(),
                 link: new URL(a.attr('href')!, host).href,
-                pubDate: timezone(parseDate($item.find('.time').text(), 'YYYY-MM-DD'), 8),
+                pubDate: parseSourceDate($item.find('.time').text()),
             };
         }),
 });
@@ -37,7 +40,7 @@ const parserFull = ($: CheerioAPI) => ({
                 title: a.text(),
                 link: new URL(a.attr('href')!, host).href,
                 description: $item.find('p').text(),
-                pubDate: timezone(parseDate($item.find('.w span').first().text(), 'YYYY-MM-DD'), 8),
+                pubDate: parseSourceDate($item.find('.w span').first().text()),
             };
         }),
 });
@@ -56,7 +59,7 @@ export const route: Route = {
     categories: ['university'],
     example: '/wzbc/notice',
     parameters: { type: '分类，见下表' },
-    name: '温州商学院',
+    name: '资讯',
     maintainers: ['howel52'],
     handler,
     description: `| 校园新闻 | 媒体商院 | 通知公告 | 人才招聘 | 行事历  | 学术动态 |
@@ -70,5 +73,39 @@ async function handler(ctx: Context) {
 
     const response = await ofetch(`${host}/Col/${path}/Index.aspx`);
 
-    return func(load(response));
+    const feed = func(load(response));
+    const items = await pMap<
+        DataItem & {
+            link: string;
+        },
+        DataItem
+    >(
+        feed.item,
+        async (item) => {
+            const detail = await cache.tryGet(item.link, async () => {
+                const article = await ofetch(item.link);
+                const $ = load(article);
+                const pubDate = parseSourceDate(
+                    $('.pro-con.deat .top .ti')
+                        .text()
+                        .replace(/^时间[：:]/, '')
+                );
+                return {
+                    description: $('.pro-con.deat .bottom').html(),
+                    author:
+                        $('.pro-con.deat .top .auth')
+                            .text()
+                            .replace(/^作者[：:]\s*/, '') || undefined,
+                    pubDate,
+                } satisfies Pick<DataItem, 'description' | 'pubDate' | 'author'>;
+            });
+            return { ...item, ...detail };
+        },
+        { concurrency: 3 }
+    );
+    return {
+        ...feed,
+        item: items,
+        link: `${host}/Col/${path}/Index.aspx`,
+    };
 }

@@ -1,10 +1,11 @@
 import { renderToString } from 'hono/jsx/dom/server';
 
 import { config } from '@/config';
+import { renderYoutube } from '@/routes/youtube/utils';
 import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import type { ArticlePost, FilePost, ImagePost, PostDetailResponse, PostItem, TextPost, VideoPost } from './types';
 
@@ -15,7 +16,7 @@ export function getHeaders() {
     };
 }
 
-export function getCookieString() {
+function getCookieString() {
     const sessionid = config.fanbox.session;
     return sessionid ? `FANBOXSESSID=${sessionid}` : '';
 }
@@ -23,7 +24,17 @@ export function getCookieString() {
 function embedUrlMap(urlEmbed: ArticlePost['body']['urlEmbedMap'][string]) {
     switch (urlEmbed.type) {
         case 'html':
+        case 'html.card':
             return urlEmbed.html;
+        case 'default':
+            return renderToString(<a href={urlEmbed.url}>{urlEmbed.url}</a>);
+        case 'fanbox.creator':
+            return renderToString(
+                <a href={`https://${urlEmbed.profile.creatorId}.fanbox.cc`}>
+                    <img src={urlEmbed.profile.user.iconUrl} alt={urlEmbed.profile.user.name} />
+                    {urlEmbed.profile.user.name}
+                </a>
+            );
         case 'fanbox.post':
             return renderToString(
                 <a href={`https://${urlEmbed.postInfo.creatorId}.fanbox.cc/posts/${urlEmbed.postInfo.id}`}>
@@ -91,7 +102,7 @@ async function parseVideo(body: VideoPost['body']) {
             ret += await getSoundCloudEmbedUrl(body.video.videoId);
             break;
         case 'youtube':
-            ret += `<iframe src="https://www.youtube-nocookie.com/embed/${body.video.videoId}" frameborder="0" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+            ret += renderYoutube(true, body.video.videoId);
             break;
         case 'vimeo':
             ret += `<iframe src="https://player.vimeo.com/video/${body.video.videoId}" frameborder="0"></iframe>`;
@@ -102,8 +113,8 @@ async function parseVideo(body: VideoPost['body']) {
     return ret;
 }
 
-async function parseArtile(body: ArticlePost['body']) {
-    let ret: string[] = [];
+function parseArtile(body: ArticlePost['body']) {
+    const ret: string[] = [];
     for (const b of body.blocks) {
         ret.push('<p>');
 
@@ -130,7 +141,6 @@ async function parseArtile(body: ArticlePost['body']) {
             default:
         }
     }
-    ret = await Promise.all(ret);
     return ret.join('');
 }
 
@@ -162,7 +172,7 @@ async function parseDetail(i: PostDetailResponse['body']['post']) {
             ret += await parseVideo(i.body);
             break;
         case 'article':
-            ret += await parseArtile(i.body);
+            ret += parseArtile(i.body);
             break;
         default:
             ret += '<b>Unsupported content (RSSHub)</b>';
@@ -177,7 +187,9 @@ export function parseItem(item: PostItem) {
         return {
             title: item.title || 'No title',
             description: await parseDetail(postDetail.body.post),
-            pubDate: parseDate(item.updatedDatetime),
+            pubDate: parseDate(item.publishedDatetime),
+            updated: parseDate(item.updatedDatetime),
+            author: item.user.name,
             link: `https://${item.creatorId}.fanbox.cc/posts/${item.id}`,
             category: item.tags,
         };

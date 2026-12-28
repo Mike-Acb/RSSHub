@@ -6,18 +6,25 @@ import ConfigNotFoundError from '@/errors/types/config-not-found';
 import type { DataItem } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit, hasItemFilters } from '@/utils/route-limit';
+import { compareDates, parseDate } from '@/utils/time';
 
 const allowDomain = new Set(['javdb.com', 'javdb571.com', 'javdb36.com', 'javdb007.com', 'javdb521.com']);
 
-const ProcessItems = async (ctx, currentUrl, title) => {
+const resolveItemLink = (rootUrl: URL, href = '') => {
+    const itemUrl = new URL(href, rootUrl);
+    // Always keep detail requests on the validated root domain, even if the listing returns an absolute or protocol-relative link.
+    return new URL(`${itemUrl.pathname}${itemUrl.search}${itemUrl.hash}`, rootUrl.origin).href;
+};
+
+const processItems = async (ctx, currentUrl, title) => {
     const domain = ctx.req.query('domain') ?? 'javdb.com';
-    const url = new URL(currentUrl, `https://${domain}`);
-    if (!config.feature.allow_user_supply_unsafe_domain && !allowDomain.has(url.hostname)) {
+    const rootUrl = new URL(`https://${domain}`);
+    const url = new URL(currentUrl, rootUrl);
+    // currentUrl can be an absolute URL supplied through a route parameter, so validate both the requested domain and the effective host.
+    if (!config.feature.allow_user_supply_unsafe_domain && (!allowDomain.has(rootUrl.hostname) || !allowDomain.has(url.hostname))) {
         throw new ConfigNotFoundError(`This RSS is disabled unless 'ALLOW_USER_SUPPLY_UNSAFE_DOMAIN' is set to 'true'.`);
     }
-
-    const rootUrl = `https://${domain}`;
 
     const headers = config.javdb.session ? { cookie: `_jdb_session=${config.javdb.session}` } : undefined;
     const response = await ofetch(url.href, { headers });
@@ -26,28 +33,35 @@ const ProcessItems = async (ctx, currentUrl, title) => {
 
     $('.tags, .tag-can-play, .over18-modal').remove();
 
+    const limit = getRouteLimit(ctx, 20);
     let items = $('div.item')
-        .slice(0, ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 20)
+        .slice(0, Math.max(20, limit))
         .toArray()
         .map((item): DataItem => {
             const element = $(item);
             return {
                 title: element.find('.video-title').text(),
-                link: `${rootUrl}${element.find('.box').attr('href')}`,
-                pubDate: parseDate(element.find('.meta').text()),
+                link: resolveItemLink(rootUrl, element.find('.box').attr('href')),
+                pubDate: parseDate(element.find('.meta').text(), ['MM/DD/YYYY', 'YYYY-MM-DD']),
             };
         });
 
+    if (!hasItemFilters(ctx)) {
+        if (ctx.req.query('limit') && ctx.req.query('sorted') !== 'false') {
+            items.sort((a, b) => compareDates(b.pubDate, a.pubDate));
+        }
+        items = items.slice(0, limit);
+    }
+
     items = await pMap(
         items,
-        (item) =>
-            cache.tryGet(item.link!, async () => {
+        async (item) => ({
+            ...(await cache.tryGet(item.link!, async () => {
                 const detailResponse = await ofetch(item.link!, { headers });
 
                 const content = load(detailResponse);
 
-                item.enclosure_type = 'application/x-bittorrent';
-                item.enclosure_url = content('#magnets-content button[data-clipboard-text]').first().attr('data-clipboard-text');
+                const enclosureUrl = content('#magnets-content button[data-clipboard-text]').attr('data-clipboard-text');
 
                 content('icon').remove();
                 content('#modal-review-watched, #modal-comment-warning, #modal-save-list').remove();
@@ -58,14 +72,16 @@ const ProcessItems = async (ctx, currentUrl, title) => {
                     content(el).attr('src', content(el).parent().attr('href'));
                 });
 
-                item.category = content('.panel-block .value a')
+                const category = content('.panel-block .value a')
                     .toArray()
                     .map((v) => content(v).text());
-                item.author = content('.panel-block .value').last().parent().find('.value a').first().text();
-                item.description = content('.cover-container, .column-video-cover').html()! + content('.movie-panel-info').html()! + content('#magnets-content').html() + content('.preview-images').html();
+                const author = content('.panel-block .value').last().parent().find('.value a').first().text();
+                const description = content('.cover-container, .column-video-cover').html()! + content('.movie-panel-info').html()! + content('#magnets-content').html() + content('.preview-images').html();
 
-                return item;
-            }),
+                return { description, author, category, enclosure_type: 'application/x-bittorrent', enclosure_url: enclosureUrl };
+            })),
+            ...item,
+        }),
         { concurrency: 2 }
     );
 
@@ -79,4 +95,4 @@ const ProcessItems = async (ctx, currentUrl, title) => {
     };
 };
 
-export default { ProcessItems };
+export default { ProcessItems: processItems };

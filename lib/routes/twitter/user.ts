@@ -1,10 +1,11 @@
+import ConfigNotFoundError from '@/errors/types/config-not-found';
 import type { Route } from '@/types';
 import { ViewType } from '@/types';
-import logger from '@/utils/logger';
+import { queryToBoolean } from '@/utils/readable-social';
 
-import api from './api';
+import api, { credentialsApi, hasCredentials } from './api';
 import utils from './utils';
-import { getUserTimeline, parseUserFeedDetail } from './v2/user-feed';
+import { getUserTimeline, parseRouteQuery, parseUserFeedDetail } from './v2/user-feed';
 
 export const route: Route = {
     path: '/user/:id/:routeParams?',
@@ -33,6 +34,7 @@ export const route: Route = {
             {
                 name: 'TWITTER_AUTH_TOKEN',
                 description: 'Please see above for details.',
+                optional: true,
             },
             {
                 name: 'TWITTER_THIRD_PARTY_API',
@@ -42,10 +44,12 @@ export const route: Route = {
             {
                 name: 'TWITTER_CONSUMER_KEY',
                 description: 'Please see above for details.',
+                optional: true,
             },
             {
                 name: 'TWITTER_CONSUMER_SECRET',
                 description: 'Please see above for details.',
+                optional: true,
             },
         ],
         requirePuppeteer: false,
@@ -67,22 +71,26 @@ export const route: Route = {
 
 async function handler(ctx) {
     const id = ctx.req.param('id');
+    const routeParams = ctx.req.param('routeParams');
 
     // For compatibility
-    const { count, include_replies, include_rts } = utils.parseRouteParams(ctx.req.param('routeParams'));
-    const detail = parseUserFeedDetail(ctx.req.param('routeParams'), include_replies);
+    const { count, include_replies, include_rts } = utils.parseRouteParams(routeParams);
+    const detail = parseUserFeedDetail(routeParams, include_replies);
     const params = count ? { count } : {};
+    // The pages x.com shows logged-out visitors only have the latest original posts. Replies, a count, and reposts
+    // asked for explicitly (by default they are only included when the configured API serves the feed) need credentials
+    const needsCredentials = include_replies || Boolean(count) || queryToBoolean(parseRouteQuery(routeParams).get('includeRts')) === true;
+    if (needsCredentials && !hasCredentials) {
+        throw new ConfigNotFoundError('includeReplies, includeRts and count need Twitter credentials, such as TWITTER_AUTH_TOKEN. Remove them to read the posts that x.com shows logged-out visitors.');
+    }
+    const source = needsCredentials ? credentialsApi : api;
 
-    await api.init();
-    const userInfo = await api.getUser(id);
-    let data;
-    try {
-        data = await getUserTimeline(api, id, params, include_replies, detail);
-        if (!include_rts) {
-            data = utils.excludeRetweet(data);
-        }
-    } catch (error) {
-        logger.error(error);
+    await source.init();
+    const userInfo = await source.getUser(id);
+    let data = await getUserTimeline(source, id, params, include_replies, detail);
+    const sourceCount = data.length;
+    if (!include_rts) {
+        data = utils.excludeRetweet(data);
     }
 
     const profileImageUrl = userInfo?.profile_image_url || userInfo?.profile_image_url_https;
@@ -90,13 +98,13 @@ async function handler(ctx) {
     return {
         title: `Twitter @${userInfo?.name}`,
         link: `https://x.com/${userInfo?.screen_name}`,
-        image: profileImageUrl?.replace(/_normal.jpg$/, '.jpg') ?? '',
+        image: profileImageUrl?.replace(/_normal.jpg$/, '.jpg'),
         description: userInfo?.description,
         item:
             data &&
             utils.ProcessFeed(ctx, {
                 data,
             }),
-        allowEmpty: true,
+        allowEmpty: !include_rts && sourceCount > 0 && data.length === 0,
     };
 }

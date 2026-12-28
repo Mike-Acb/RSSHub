@@ -3,7 +3,7 @@ import { load } from 'cheerio';
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/news/:category',
@@ -25,20 +25,24 @@ export const route: Route = {
     },
     radar: [
         {
+            source: ['www.scpta.com.cn/front/News/List/:category'],
+            target: '/news/:category',
+        },
+        {
             source: ['www.scpta.com.cn/front/News/List'],
-            target: '/news',
+            target: '/news/33',
         },
     ],
     name: '通知公告',
     maintainers: ['Yeye-0426'], // github ID
     handler,
-    description: `| 分类                 | category\\_id |
-| -------------------- | ------------ |
-| 工作动态             | 33           |
-| 公务员考试           | 56           |
-| 专业技术人员资格考试 | 57           |
-| 事业单位考试         | 67           |
-| 其它                 | 72           |`,
+    description: `| 分类                 | category_id |
+| -------------------- | ----------- |
+| 工作动态             | 33          |
+| 公务员考试           | 56          |
+| 专业技术人员资格考试 | 57          |
+| 事业单位考试         | 67          |
+| 其它                 | 72          |`,
 };
 
 async function handler(ctx) {

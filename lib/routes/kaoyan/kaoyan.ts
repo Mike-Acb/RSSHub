@@ -2,8 +2,7 @@ import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/',
@@ -26,9 +25,8 @@ async function handler() {
             const $item = $(item);
             return {
                 title: $item.find('li a').text(),
-                description: $item.find('li a').text(),
                 link: $item.find('li a').attr('href'),
-                pubDate: timezone(parseDate($item.find('em').text()), 8),
+                pubDate: parseDate($item.find('em').text(), 8),
             };
         });
 

@@ -1,9 +1,11 @@
 import { load } from 'cheerio';
+import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
 import parser from '@/utils/rss-parser';
+import { parseDate } from '@/utils/time';
 
 import { renderHeader } from './templates/header';
 
@@ -35,7 +37,7 @@ export const route: Route = {
     },
     radar: [
         {
-            source: ['theverge.com/:hub', 'theverge.com/'],
+            source: ['theverge.com/:hub'],
         },
     ],
     name: 'Category',
@@ -126,15 +128,22 @@ async function handler(ctx) {
 
     const feed = await parser.parseURL(link);
 
-    const items = await Promise.all(
-        feed.items.map((item) =>
-            cache.tryGet(item.link!, async () => {
+    const items = await pMap(
+        feed.items,
+        async (item) => ({
+            ...item,
+            pubDate: item.pubDate ? parseDate(item.pubDate) : undefined,
+            ...(await cache.tryGet(item.link!, async () => {
                 const response = await ofetch(item.link!);
 
                 const $ = load(response);
 
                 const nextData = JSON.parse($('script#__NEXT_DATA__').text());
-                const node = nextData.props.pageProps.hydration.responses.find((x) => x.operationName === 'PostLayoutQuery' || x.operationName === 'StreamLayoutQuery').data.node;
+                const node = nextData.props.pageProps.hydration.responses.find((x) => x.operationName === 'PostLayoutQuery' || x.operationName === 'StreamLayoutQuery')?.data.node;
+                if (!node) {
+                    // a custom story has a query and fields of its own, but its full text is in the feed
+                    return { description: item.content };
+                }
 
                 let description = renderHeader({
                     featuredImage: node.featuredImage,
@@ -166,12 +175,10 @@ async function handler(ctx) {
                         .join('<br>');
                 }
 
-                item.description = description;
-                item.category = node.categories?.map((c) => c.title);
-
-                return item;
-            })
-        )
+                return { description, category: node.categories?.map((category) => category.title), updated: node.updatedAt ? parseDate(node.updatedAt) : undefined };
+            })),
+        }),
+        { concurrency: 3 }
     );
 
     return {

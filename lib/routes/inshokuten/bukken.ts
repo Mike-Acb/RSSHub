@@ -4,8 +4,7 @@ import type { ListingExtra } from '@/routes/temposmart/utils';
 import { clean, normalizeFloor, parseArea, parseJpy, parseWalkMin, parseWard, parseYmd, summarize, tsuboUnit } from '@/routes/temposmart/utils';
 import type { Data, DataItem, Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 const HOST = 'https://www.inshokuten.com';
 
@@ -80,13 +79,13 @@ const parseList = (html: string): DataItem[] => {
             const tags = [$el.find('.bukkenItem__newIcon').length > 0 ? 'NEW' : null, notOpenable ? '飲食店不可' : null].filter((t): t is string => t !== null);
 
             const rentJpy = parseJpy(clean(rentText));
-            const { tsubo, area_m2 } = parseArea(clean(areaText));
+            const { tsubo, area_m2: areaM2 } = parseArea(clean(areaText));
             const extra: ListingExtra = {
                 source: 'inshokuten',
                 listing_id: id,
                 rent_jpy: rentJpy,
                 tsubo,
-                area_m2,
+                area_m2: areaM2,
                 tsubo_unit_jpy: parseJpy(clean(tsuboUnitText)) ?? tsuboUnit(rentJpy, tsubo),
                 floor: normalizeFloor(clean(floorText)?.replaceAll('地下', 'B').replaceAll('地上', '') ?? null),
                 station: walkIndex > 1 ? stationParts.slice(1, walkIndex).join(' ') : null,
@@ -112,7 +111,7 @@ const parseList = (html: string): DataItem[] => {
                 title,
                 link,
                 guid: link,
-                pubDate: extra.listed_at === null ? undefined : timezone(parseDate(extra.listed_at, 'YYYY-MM-DD'), 9),
+                pubDate: extra.listed_at === null ? undefined : parseDate(extra.listed_at, 'YYYY-MM-DD', 9),
                 description: [raw.comment, summarize(extra)].filter(Boolean).join(' / '),
                 image: image && !image.includes('no_image') ? image : undefined,
                 _extra: extra,
@@ -121,7 +120,7 @@ const parseList = (html: string): DataItem[] => {
         .filter((item): item is DataItem => item !== null);
 };
 
-export const handler = async (ctx): Promise<Data> => {
+const handler = async (ctx): Promise<Data> => {
     const slug: string = ctx.req.param('area') ?? 'kanto';
     const area = AREAS.find((a) => a.slug === slug);
     if (!area) {
@@ -182,10 +181,8 @@ export const route: Route = {
         antiCrawler: false,
         supportRadar: true,
     },
-    radar: [
-        {
-            source: ['www.inshokuten.com/bukken/:region/bukkens/list', 'www.inshokuten.com/bukken/:region/bukkens/list/local-:area'],
-            target: (params) => `/bukken/${params.area ?? params.region}`,
-        },
-    ],
+    radar: AREAS.map((area) => ({
+        source: [`www.inshokuten.com/bukken/${area.path}`],
+        target: `/bukken/${area.slug}`,
+    })),
 };

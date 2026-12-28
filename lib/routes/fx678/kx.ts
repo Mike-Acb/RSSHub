@@ -4,8 +4,7 @@ import type { Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/kx',
@@ -48,11 +47,15 @@ async function handler() {
             cache.tryGet(itemUrl!, async () => {
                 const res = await got.get(itemUrl);
                 const $ = load(res.data);
+                // Deleted flashes redirect to an error page without the article
+                if ($('.article-main').length === 0) {
+                    return null;
+                }
 
                 const contentPart = $('.article-main .content').html()!.trim();
                 const forewordPart = $('.article-main .foreword').html()!.trim();
                 const datetimeString = $('.article-cont .details i').text().trim();
-                const articlePubDate = timezone(parseDate(datetimeString, 'YYYY-MM-DD HH:mm:ss'), 8);
+                const articlePubDate = parseDate(datetimeString, 'YYYY-MM-DD HH:mm:ss', 8);
 
                 const item = {
                     title: $('.article-main .foreword').text().trim().split('——').pop()!,
@@ -68,6 +71,6 @@ async function handler() {
     return {
         title: '7x24小时快讯',
         link,
-        item: out,
+        item: out.filter((item) => item !== null),
     };
 }

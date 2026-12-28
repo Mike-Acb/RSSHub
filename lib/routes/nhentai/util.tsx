@@ -1,13 +1,29 @@
-import { load } from 'cheerio';
 import { renderToString } from 'hono/jsx/dom/server';
 
 import { config } from '@/config';
 import ConfigNotFoundError from '@/errors/types/config-not-found';
+import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
-import { getPlaywrightPage } from '@/utils/playwright';
+import { parseDate } from '@/utils/time';
+import { isOnSite } from '@/utils/valid-host';
 
 const baseUrl = 'https://nhentai.net';
+// The website's pages sit behind an interactive Cloudflare challenge that a headless browser cannot pass; the public API does not.
+const apiBaseUrl = `${baseUrl}/api/v2`;
+// The API asks clients to identify themselves with a descriptive User-Agent.
+const apiOptions = { headers: { 'User-Agent': config.trueUA } };
+
+interface GalleryListItem {
+    id: number;
+    english_title: string;
+    thumbnail: string;
+}
+
+interface GalleryDetail {
+    title: { english: string; japanese?: string | null };
+    upload_date: number;
+    pages: Array<{ path: string }>;
+}
 
 const getCookie = async (username, password, cache) => {
     const loginUrl = 'https://nhentai.net/login/';
@@ -16,7 +32,7 @@ const getCookie = async (username, password, cache) => {
     const cachedCookie = await cache.get(cacheKey);
     if (cachedCookie) {
         const { cookie, time } = JSON.parse(cachedCookie);
-        const now = Date.now();
+        const now = Temporal.Now.instant().epochMilliseconds;
         if (now - time < 86400 * 3 * 1000) {
             // 不考虑缓存过期的话，有效期最多允许3天
             return cookie;
@@ -50,7 +66,7 @@ const getCookie = async (username, password, cache) => {
             cacheKey,
             JSON.stringify({
                 cookie: '',
-                time: Date.now(),
+                time: Temporal.Now.instant().epochMilliseconds,
             })
         );
         return '';
@@ -65,47 +81,38 @@ const getCookie = async (username, password, cache) => {
         cacheKey,
         JSON.stringify({
             cookie: userTokenCookie,
-            time: Date.now(),
+            time: Temporal.Now.instant().epochMilliseconds,
         })
     );
 
     return userTokenCookie;
 };
 
-// Reason: try ofetch first for speed, fall back to Playwright on 403 (anti-bot protection)
-const fetchPage = async (url: string): Promise<string> => {
-    try {
-        return await ofetch(url);
-    } catch (error: unknown) {
-        const { status, statusCode } = error as { status?: number; statusCode?: number };
-        if ((status ?? statusCode) === 403) {
-            const { page, destroy } = await getPlaywrightPage(url, {
-                onBeforeLoad: async (page) => {
-                    const allowedTypes = new Set(['document', 'script', 'xhr', 'fetch']);
-                    await page.route('**/*', (route) => {
-                        const request = route.request();
-                        allowedTypes.has(request.resourceType()) ? route.continue() : route.abort();
-                    });
-                },
-            });
-            const content = await page.content();
-            await destroy();
-            return content;
-        }
-        throw error;
-    }
+const getImageServer = async () => {
+    const { image_servers } = await cache.tryGet('nhentai:cdn', () => ofetch<{ image_servers: string[] }>(`${apiBaseUrl}/cdn`, apiOptions));
+    return image_servers[0];
 };
 
-const getSimple = async (url) => {
-    const data = await fetchPage(url);
-    const $ = load(data);
-
-    return $('.gallery a.cover')
-        .toArray()
-        .map((ele) => parseSimpleDetail($(ele)));
+const getGalleries = async (path: string) => {
+    const [{ result }, imageServer] = await Promise.all([ofetch<{ result: GalleryListItem[] }>(`${apiBaseUrl}${path}`, apiOptions), getImageServer()]);
+    return result.map((gallery) => parseSimpleDetail(gallery, imageServer));
 };
 
-const getDetails = (cache, simples, limit) => Promise.all(simples.slice(0, limit).map((simple) => cache.tryGet(simple.link, () => getDetail(simple))));
+const getTagGalleries = async (key: string, slug: string) => {
+    const tag = await ofetch<{ id: number }>(`${apiBaseUrl}/tags/${key}/${encodeURIComponent(slug)}`, apiOptions);
+    return getGalleries(`/galleries/tagged?tag_id=${tag.id}`);
+};
+
+// the keyword is passed as is, so `+` still stands for a space like in the website's search URL
+const searchGalleries = (query: string) => getGalleries(`/search?query=${query}`);
+
+const getDetails = (cache, simples, limit) =>
+    Promise.all(
+        simples.slice(0, limit).map((simple) =>
+            // only follow links on the site itself
+            isOnSite(simple.link, 'nhentai.net') ? cache.tryGet(simple.link, () => getDetail(simple)) : simple
+        )
+    );
 
 const getTorrents = async (cache, simples, limit) => {
     if (!config.nhentai || !config.nhentai.username || !config.nhentai.password) {
@@ -117,20 +124,22 @@ const getTorrents = async (cache, simples, limit) => {
     }
     return getTorrentWithCookie(cache, simples, cookie, limit);
 };
-const getTorrentWithCookie = (cache, simples, cookie, limit) => Promise.all(simples.slice(0, limit).map((simple) => cache.tryGet(simple.link + 'download', () => getTorrent(simple, cookie))));
+const getTorrentWithCookie = (cache, simples, cookie, limit) =>
+    Promise.all(
+        simples
+            // only send the session cookie to the site itself
+            .filter((simple) => new URL(simple.link).origin === baseUrl)
+            .slice(0, limit)
+            .map((simple) => cache.tryGet(simple.link + 'download', () => getTorrent(simple, cookie)))
+    );
 
-const parseSimpleDetail = ($ele) => {
-    const link = new URL($ele.attr('href'), baseUrl).href;
-    const thumb = $ele.children('img');
-    const thumbSrc = thumb.attr('src');
-    const highResoThumbSrc = thumbSrc
-        .replace('thumb', '1')
-        .replace(/t(\d+)\.nhentai\.net/, 'i$1.nhentai.net')
-        .replace(/\.(jpg|png|gif|webp)\.webp$/, '.$1');
+const parseSimpleDetail = (gallery: GalleryListItem, imageServer: string) => {
+    // the first page in full size instead of the small thumbnail
+    const highResoThumbPath = gallery.thumbnail.replace('thumb', '1').replace(/\.(jpg|png|gif|webp)\.webp$/, '.$1');
     return {
-        title: $ele.children('.caption').text(),
-        link,
-        description: `<img src="${highResoThumbSrc}">`,
+        title: gallery.english_title,
+        link: `${baseUrl}/g/${gallery.id}/`,
+        description: `<img src="${imageServer}/${highResoThumbPath}">`,
     };
 };
 
@@ -147,22 +156,14 @@ const getTorrent = async (simple, cookie) => {
 };
 
 const getDetail = async (simple) => {
-    const { link } = simple;
-    const data = await fetchPage(link);
-    const $ = load(data);
-
-    const galleryImgs = $('.gallerythumb img')
-        .toArray()
-        .map((ele) => new URL($(ele).attr('src')!, baseUrl).href)
-        .map((src) => src.replace(/(.+)(\d)t\.(.+)/, (_, p1, p2, p3) => `${p1}${p2}.${p3}`)) // thumb to high-quality
-        .map((src) => src.replace(/t(\d+)\.nhentai\.net/, 'i$1.nhentai.net'))
-        .map((src) => src.replace(/\.(jpg|png|gif)\.webp$/, '.$1')) // 移除重複的.webp後綴
-        .map((src) => src.replace(/\.webp\.webp$/, '.webp')); // 處理.webp.webp的情況
+    const id = simple.link.match(/\/g\/(\d+)\//)![1];
+    const [gallery, imageServer] = await Promise.all([ofetch<GalleryDetail>(`${apiBaseUrl}/galleries/${id}`, apiOptions), getImageServer()]);
+    const galleryImgs = gallery.pages.map((page) => `${imageServer}/${page.path}`);
 
     return {
         ...simple,
-        title: $('div#info > h2').text() || $('div#info > h1').text(),
-        pubDate: parseDate($('time').attr('datetime')!),
+        title: gallery.title.japanese || gallery.title.english,
+        pubDate: parseDate(gallery.upload_date, 'X'),
         description: renderDescription(galleryImgs.length, galleryImgs),
     };
 };
@@ -181,4 +182,4 @@ const renderDescription = (length: number, images: string[]): string =>
         </>
     );
 
-export { baseUrl, getDetails, getSimple, getTorrents };
+export { getDetails, getTagGalleries, getTorrents, searchGalleries };

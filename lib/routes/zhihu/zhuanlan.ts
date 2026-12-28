@@ -1,6 +1,6 @@
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { generateData as generatePinData } from './pin/utils';
 import { processImage } from './utils';
@@ -54,8 +54,7 @@ async function handler(ctx) {
         let title: string;
         let link: string;
         let author: string;
-        let pubDate: Date;
-
+        let pubDate: Temporal.Instant | undefined;
         switch (item.type) {
             case 'answer':
                 title = item.question.title;
@@ -92,7 +91,9 @@ async function handler(ctx) {
             link,
             description,
             pubDate,
+            updated: item.updated ? parseDate(item.updated, 'X') : undefined,
             author,
+            image: item.title_image,
         };
     });
 
@@ -101,6 +102,6 @@ async function handler(ctx) {
         item,
         title: `知乎专栏-${column.title}`,
         link: url,
-        image: column.image_url.split('?', 1)[0],
+        image: column.image_url,
     };
 }

@@ -1,7 +1,8 @@
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
+import { getRouteLimit } from '@/utils/route-limit';
 
-import { getDetails, getSimple, getTorrents } from './util';
+import { getDetails, getTorrents, searchGalleries } from './util';
 
 export const route: Route = {
     path: '/search/:keyword/:mode?',
@@ -18,8 +19,7 @@ export const route: Route = {
     },
     radar: [
         {
-            source: ['nhentai.net/:key/:keyword'],
-            target: '/:key/:keyword',
+            source: ['nhentai.net/search/'],
         },
     ],
     name: 'Advanced Search',
@@ -32,9 +32,9 @@ async function handler(ctx) {
 
     const url = `https://nhentai.net/search/?q=${keyword}`;
 
-    const simples = await getSimple(url);
+    const simples = await searchGalleries(keyword);
 
-    const limit = ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 5;
+    const limit = getRouteLimit(ctx, 5);
     let items = simples;
     if (mode === 'detail') {
         items = await getDetails(cache, simples, limit);

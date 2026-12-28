@@ -3,7 +3,8 @@ import { load } from 'cheerio';
 import type { Data, DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { compareDates, parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/jwc',
@@ -14,24 +15,32 @@ export const route: Route = {
     handler,
 };
 
-async function handler(): Promise<Data> {
+async function handler(ctx): Promise<Data> {
     const baseUrl = 'https://jwc.cpu.edu.cn';
     const url = `${baseUrl}/851/list.htm`;
     const response = await ofetch(url);
     const $ = load(response);
 
-    const list: DataItem[] = $('div#wp_news_w6 ul.news_list li')
+    let list: DataItem[] = $('ul.news_list li.news')
         .slice(0, 10)
         .toArray()
         .map((item) => {
             const $item = $(item);
-            const $link = $item.find('a');
+            const $link = $item.find('.news_title a').last();
             return {
                 title: $link.attr('title')!,
                 link: new URL($link.attr('href')!, baseUrl).href,
-                pubDate: parseDate($item.find('span.news_meta').text()),
+                pubDate: parseDate($item.find('.news_date').text(), 'YYYY.MM.DD', 8),
             };
         });
+
+    const limit = getRouteLimit(ctx);
+    if (limit !== undefined) {
+        if (ctx.req.query('sorted') !== 'false') {
+            list.sort((a, b) => compareDates(b.pubDate, a.pubDate));
+        }
+        list = list.slice(0, limit);
+    }
 
     const items = await Promise.all(
         list.map((item) =>

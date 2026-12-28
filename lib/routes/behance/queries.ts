@@ -1,6 +1,12 @@
 export const getProfileProjectsAndSelectionsQuery = /* GraphQL */ `
     query GetProfileProjectsAndSections($username: String, $after: String) {
         user(username: $username) {
+            ...OwnerFields
+            images {
+                size_50 {
+                    url
+                }
+            }
             hasPortfolio
             profileSections {
                 ...profileSectionFields
@@ -57,6 +63,7 @@ export const getProfileProjectsAndSelectionsQuery = /* GraphQL */ `
                     }
                     hasMatureContent
                     id
+                    oid
                     isBoosted
                     isFeatured
                     isHiddenFromWorkTab
@@ -177,6 +184,12 @@ export const getProfileProjectsAndSelectionsQuery = /* GraphQL */ `
 export const getAppreciatedQuery = /* GraphQL */ `
     query GetAppreciatedProjects($username: String, $after: String) {
         user(username: $username) {
+            ...OwnerFields
+            images {
+                size_50 {
+                    url
+                }
+            }
             appreciatedProjects(first: 24, after: $after) {
                 nodes {
                     __typename
@@ -198,7 +211,9 @@ export const getAppreciatedQuery = /* GraphQL */ `
                     }
                     slug
                     id
+                    oid
                     name
+                    publishedOn
                     url
                     owners {
                         ...OwnerFields
@@ -252,11 +267,11 @@ export const getAppreciatedQuery = /* GraphQL */ `
 `;
 
 export const getProjectPageQuery = /* GraphQL */ `
-    query ProjectPage($projectId: ProjectId!, $projectPassword: String) {
+    query ProjectPage($projectOid: ProjectOID!, $projectPassword: String) {
         viewer {
             ...Project_Viewer
         }
-        project(id: $projectId) {
+        project(oid: $projectOid) {
             id
             slug
             premium

@@ -3,10 +3,8 @@ import type { Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
 
-import { renderDescription } from './templates/description';
+import { hasFlashContent, parseFlashItem } from './utils';
 
 export const route: Route = {
     path: '/category/:id',
@@ -161,7 +159,7 @@ export const route: Route = {
             target: '',
         },
     ],
-    name: '外汇',
+    name: '分类快讯',
     maintainers: ['laampui'],
     handler,
     url: 'jin10.com/',
@@ -170,7 +168,7 @@ export const route: Route = {
 async function handler(ctx) {
     const id = ctx.req.param('id');
     const data = await cache.tryGet(
-        'jin10:aa:${category}',
+        `jin10:category:${id}`,
         async () => {
             const { data: response } = await got('https://4a735ea38f8146198dc205d2e2d1bd28.z3c.jin10.com/flash', {
                 headers: {
@@ -183,30 +181,13 @@ async function handler(ctx) {
                     classify: `[${id}]`,
                 },
             });
-            return response.data.filter((item) => item.type !== 1);
+            return response.data.filter((item) => hasFlashContent(item));
         },
         config.cache.routeExpire,
         false
     );
 
-    const item = data.map((item) => {
-        const titleMatch = item.data.content.match(/^【(.*?)】/);
-        let title;
-        let content = item.data.content;
-        if (titleMatch) {
-            title = titleMatch[1];
-            content = content.replace(titleMatch[0], '');
-        } else {
-            title = item.data.vip_title || item.data.content;
-        }
-
-        return {
-            title,
-            description: renderDescription(content, item.data.pic),
-            pubDate: timezone(parseDate(item.time), 8),
-            guid: `jin10:category:${item.id}`,
-        };
-    });
+    const item = data.map((item) => parseFlashItem(item, 'jin10:category'));
 
     return {
         title: '金十数据',

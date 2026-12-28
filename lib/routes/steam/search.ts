@@ -2,6 +2,7 @@ import { load } from 'cheerio';
 
 import type { Route } from '@/types';
 import got from '@/utils/got';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/search/:params',
@@ -20,6 +21,12 @@ export const route: Route = {
 
 async function handler(ctx) {
     const query = new URLSearchParams(ctx.req.param('params'));
+    if (query.has('page')) {
+        query.set('page', '1');
+    }
+    if (query.has('start')) {
+        query.set('start', '0');
+    }
     const { data: html } = await got('https://store.steampowered.com/search/', {
         searchParams: query,
     });
@@ -55,9 +62,14 @@ async function handler(ctx) {
                 if (hasReview) {
                     desc += $el.find('.search_review_summary').attr('data-tooltip-html');
                 }
+                const releaseDate = $el.find('.search_released').text().trim();
                 return {
+                    // Steam writes the day or the month first depending on the region of the request
+                    pubDate: /^(?:\d{1,2} [A-Z]{3}|[A-Z]{3} \d{1,2}), \d{4}$/i.test(releaseDate) ? parseDate(releaseDate, ['D MMM, YYYY', 'MMM D, YYYY'], 0) : undefined,
                     title: $el.find('span.title').text(),
                     link: $el.attr('href'),
+                    // The link carries the position in the list, which changes as newer results arrive.
+                    guid: $el.attr('data-ds-itemkey'),
                     description: desc.replaceAll('\n', '<br>'),
                     media: {
                         thumbnail: {

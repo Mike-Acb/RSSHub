@@ -1,9 +1,10 @@
 import { load } from 'cheerio';
+import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const base = 'http://www.sis.zju.edu.cn/sischinese/';
 
@@ -70,40 +71,32 @@ async function enrichNewsItemWithDetails(item: DataItem, refererUrl: string): Pr
     if (!item.link) {
         return item;
     }
-
-    return await cache.tryGet(item.link, async () => {
-        try {
-            // Some news items may link to pages that require ZJU private network access
-            // or university account authentication. We'll handle these gracefully.
+    try {
+        const details = await cache.tryGet(`zju:sis:details:${item.link}`, async () => {
             const response = await got({
                 method: 'get',
                 url: item.link,
-                headers: {
-                    Referer: refererUrl,
-                },
+                headers: { Referer: refererUrl },
             });
 
             const $ = load(response.data);
 
-            // Extract and set the full article content as description
-            const description = $('.wp_articlecontent').html();
-            item.description = description;
-
-            // Extract and clean the author information
-            let author = $('.arti_metas').find('.arti_publisher').text();
-            // Remove the '发布者：' (Publisher:) prefix and trim whitespace
-            author = author.replace('发布者：', '').trim();
-            if (author) {
-                item.author = author;
+            const article = $('.wp_articlecontent');
+            if (!article.length) {
+                throw new Error('Article content is unavailable; the source may require a campus connection or login.');
             }
 
-            return item;
-        } catch {
-            // If there's an error accessing the page (network issues, authentication required, etc.),
-            // return the item with only the basic information we already have
-            return item;
-        }
-    });
+            const author = $('.arti_metas .arti_publisher').text().replace('发布者：', '').trim();
+            return {
+                description: article.html(),
+                ...(author && { author }),
+            };
+        });
+        return { ...item, ...details };
+    } catch {
+        // Keep the current list entry; failed details must not enter the cache.
+        return item;
+    }
 }
 
 export const route: Route = {
@@ -149,7 +142,7 @@ async function handleSisRequest(ctx) {
     const allNewsItems = await fetchNewsItemsByCategory(categoryInfo.id);
 
     // Enrich each news item with detailed content
-    const enrichedItems = await Promise.all(allNewsItems.map((item) => enrichNewsItemWithDetails(item, categoryUrl)));
+    const enrichedItems = await pMap(allNewsItems, (item) => enrichNewsItemWithDetails(item, categoryUrl), { concurrency: 3 });
 
     return {
         title: categoryInfo.title,

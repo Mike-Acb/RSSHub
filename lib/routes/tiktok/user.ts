@@ -4,9 +4,10 @@ import { config } from '@/config';
 import { solveWafChallenge } from '@/routes/juejin/utils';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
+import { generateHeaders } from '@/utils/header-generator';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
 import { queryToBoolean } from '@/utils/readable-social';
+import { parseDate } from '@/utils/time';
 
 import { renderUserEmbed } from './templates/user';
 import type { EmbedUser, EmbedVideo, Profile } from './types';
@@ -46,13 +47,16 @@ async function handler(ctx) {
     const profile: Profile = await cache.tryGet(
         `tiktok:user:${handle}`,
         async () => {
-            let response = await ofetch(baseUrl + path);
+            // The challenge is bound to the user agent that received it
+            const headers = { 'user-agent': generateHeaders()['user-agent'] };
+            let response = await ofetch(baseUrl + path, { headers });
             let $ = load(response);
 
             if ($('p#wci').hasClass('_wafchallengeid')) {
                 const cookie = solveWafChallenge($('p#cs').attr('class')!);
                 response = await ofetch(baseUrl + path, {
                     headers: {
+                        ...headers,
                         cookie: `_wafchallengeid=${cookie};`,
                     },
                 });

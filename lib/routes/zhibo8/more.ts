@@ -1,10 +1,11 @@
 import { load } from 'cheerio';
+import pMap from 'p-map';
 
-import type { Route } from '@/types';
+import type { DataItem, Route } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
-import timezone from '@/utils/timezone';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
 const categories = {
     nba: 'NBA',
@@ -42,13 +43,16 @@ export const route: Route = {
 
 async function handler(ctx) {
     const category = ctx.req.param('category') ?? 'nba';
-
+    const limit = getRouteLimit(ctx, 100);
     const rootUrl = 'https://news.zhibo8.cc';
 
-    let list;
+    let list: Array<
+        DataItem & {
+            link: string;
+        }
+    >;
     let currentUrl: string;
     let response;
-
     if (category === 'nba' || category === 'zuqiu') {
         currentUrl = `${rootUrl}/${category}/more.htm`;
 
@@ -57,7 +61,7 @@ async function handler(ctx) {
         const $ = load(response.data);
 
         list = $('ul.articleList li')
-            .slice(0, ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 100)
+            .slice(0, limit)
             .toArray()
             .map((item) => {
                 const $item = $(item);
@@ -66,7 +70,7 @@ async function handler(ctx) {
                 return {
                     title: a.text(),
                     link: `https:${a.attr('href')}`,
-                    pubDate: timezone(parseDate($item.find('span.postTime').text()), 8),
+                    pubDate: parseDate($item.find('span.postTime').text(), 8),
                     category: $item.attr('data-label')!.split(',').filter(Boolean),
                 };
             });
@@ -79,20 +83,21 @@ async function handler(ctx) {
         list = response.data.data.list.map((item) => ({
             title: item.title,
             link: `https:${item.url}`,
-            pubDate: timezone(parseDate(item.createtime), 8),
+            pubDate: parseDate(item.createtime, 8),
         }));
     }
 
-    const items = await Promise.all(
-        list.map((item) =>
-            cache.tryGet(item.link, async () => {
+    const items = await pMap(
+        list,
+        async (item) => {
+            const detail = await cache.tryGet(`${item.link}:description`, async () => {
                 const res = await got(item.link);
                 const content = load(res.data);
-
-                item.description = content('div.content').html();
-                return item;
-            })
-        )
+                return { description: content('div.content').html() };
+            });
+            return { ...item, ...detail };
+        },
+        { concurrency: 3 }
     );
 
     return {

@@ -11,9 +11,17 @@ import { parseArticle } from './utils';
 const parseAuthorNewsList = async (slug) => {
     const baseURL = `https://www.bloomberg.com/authors/${slug}`;
     const apiUrl = `https://www.bloomberg.com/lineup/api/lazy_load_author_stories?slug=${slug}&authorType=default&page=1`;
-    const resp = await ofetch(apiUrl);
+    let resp;
+    try {
+        resp = await ofetch(apiUrl);
+    } catch (error) {
+        if (error instanceof Error && error.name === 'FetchError') {
+            return [];
+        }
+        throw error;
+    }
     // Likely rate limited
-    if (!resp.html) {
+    if (!resp?.html) {
         return [];
     }
     const $ = load(resp.html);

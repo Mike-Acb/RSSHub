@@ -3,8 +3,16 @@ import { load } from 'cheerio';
 import { config } from '@/config';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
-import { parseDate } from '@/utils/parse-date';
-import playwright from '@/utils/playwright';
+import type { Page } from '@/utils/playwright';
+import { getPlaywrightPage } from '@/utils/playwright';
+import { parseDate } from '@/utils/time';
+
+const configurePage = async (page: Page) => {
+    await page.route('**/*', async (route) => {
+        const request = route.request();
+        await (['document', 'script', 'fetch'].includes(request.resourceType()) ? route.continue() : route.abort());
+    });
+};
 
 export const route: Route = {
     path: '/:id',
@@ -22,7 +30,7 @@ export const route: Route = {
     },
     radar: [
         {
-            source: ['uraaka-joshi.com/:id'],
+            source: ['uraaka-joshi.com/:id', 'uraaka-joshi.com/user/:id'],
         },
     ],
     name: 'User',
@@ -38,37 +46,27 @@ async function handler(ctx) {
     const response = await cache.tryGet(
         link,
         async () => {
-            const context = await playwright();
-            const page = await context.newPage();
-            await page.route('**/*', (route) => {
-                const request = route.request();
-                request.resourceType() === 'document' || request.resourceType() === 'script' || request.resourceType() === 'fetch' ? route.continue() : route.abort();
+            const { page, destroy } = await getPlaywrightPage(link, {
+                closeTimeout: 0,
+                noGoto: true,
+                onBeforeLoad: configurePage,
             });
-            page.on('requestfinished', async (request) => {
-                if (request.url() !== link) {
-                    return;
-                }
-                const response = await request.response();
-                if (response?.status() === 403) {
-                    await page.close();
-                }
-            });
-
-            let html: string;
             try {
-                await page.goto(link, {
+                const response = await page.goto(link, {
                     waitUntil: 'domcontentloaded',
                 });
+                if (response && response.status() >= 400) {
+                    throw new Error(`The source returned HTTP ${response.status()} for ${link}`);
+                }
                 await page.waitForSelector('#pickup03 .grid-cell');
                 await page.waitForSelector('#pickup04 .grid-cell');
                 await page.waitForSelector('#main-block .grid-cell');
 
-                html = await page.evaluate(() => document.documentElement.getHTML());
-            } catch {
-                throw new Error('Access denied (403)');
+                const html = await page.evaluate(() => document.documentElement.getHTML());
+                return html;
+            } finally {
+                await destroy();
             }
-            await context.close();
-            return html;
         },
         config.cache.routeExpire,
         false

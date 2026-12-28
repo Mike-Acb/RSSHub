@@ -1,8 +1,9 @@
 import { load } from 'cheerio';
+import { html } from 'hono/html';
 
 import type { Route } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/:creators',
@@ -29,7 +30,7 @@ export const route: Route = {
     name: 'Newest Videos by Creator',
     maintainers: ['eve2ptp'],
     handler,
-    url: 'xhamster.com/faustina-pierre/newest',
+    url: 'xhamster.com/creators/faustina-pierre/newest',
 };
 
 interface VideoThumb {
@@ -38,9 +39,9 @@ interface VideoThumb {
     pageURL: string;
     thumbURL: string;
     imageURL?: string;
-    trailerURL?: string;
+    trailerURL: string;
     trailerFallbackUrl?: string;
-    created?: number;
+    created: number;
     duration?: number;
     views?: number;
     isUHD?: boolean;
@@ -60,7 +61,7 @@ interface Initials {
 }
 
 function extractInitials(scriptContent: string): Initials {
-    const match = scriptContent.match(/window\.initials\s*=\s*(\S[\s\S]*?);?$/);
+    const match = /window\.initials\s*=\s*(\S[\s\S]*?);?$/.exec(scriptContent);
     if (!match) {
         throw new Error('initials not found');
     }
@@ -78,24 +79,13 @@ function renderDescription(video: VideoThumb): string {
     const thumb = video.imageURL ?? video.thumbURL;
     const duration = video.duration ? formatDuration(video.duration) : '';
     const views = video.views === undefined ? '' : video.views.toLocaleString();
-    const quality = video.isUHD ? '<span>4K</span>' : '';
-
-    let meta = '';
-
-    if (quality) {
-        meta += quality;
-    }
-    if (duration) {
-        meta += `${meta ? ' · ' : ''}<strong>Duration:</strong> ${duration}`;
-    }
-    if (views) {
-        meta += `${meta ? ' · ' : ''}<strong>Views:</strong> ${views}`;
-    }
-
-    return `
-        <img src="${thumb}" alt="${video.title}" style="max-width:100%" />
-        <p>${meta}</p>
-    `.trim();
+    const parts = [video.isUHD ? html`<span>4K</span>` : undefined, duration ? html`<strong>Duration:</strong> ${duration}` : undefined, views ? html`<strong>Views:</strong> ${views}` : undefined].filter(
+        (part) => part !== undefined
+    );
+    const meta = parts.map((part, index) => html`${index ? ' · ' : ''}${part}`);
+    return html(Object.assign(['\n        ', '\n        <p>', '</p>\n    '], { raw: ['\n        ', '\n        <p>', '</p>\n    '] }), html`<img src="${thumb}" alt="${video.title}" style="max-width:100%" />`, meta)
+        .toString()
+        .trim();
 }
 
 async function handler(ctx) {
@@ -123,17 +113,16 @@ async function handler(ctx) {
     const items = videos.map((video) => ({
         title: `${video.title}${video.isUHD ? ' [4K]' : ''}`,
         link: video.pageURL,
-        pubDate: video.created ? parseDate(video.created * 1000) : undefined,
+        pubDate: parseDate(video.created * 1000),
         author: creatorName,
         description: renderDescription(video),
         media: {
-            content: {
-                url: video.trailerURL ?? video.pageURL,
-                type: 'video/mp4',
-                ...(video.duration && { duration: String(video.duration) }),
-            },
             thumbnail: {
                 url: video.imageURL ?? video.thumbURL,
+            },
+            content: {
+                url: video.trailerURL,
+                type: 'video/mp4',
             },
         },
     }));

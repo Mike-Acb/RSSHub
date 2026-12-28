@@ -6,8 +6,10 @@ import { returnBigInt as bigInt } from 'teleproto/Helpers.js';
 
 import { config } from '@/config';
 import InvalidParameterError from '@/errors/types/invalid-parameter';
+import NotFoundError from '@/errors/types/not-found';
 import type { Route } from '@/types';
 import cacheModule from '@/utils/cache/index';
+import { isWorker } from '@/utils/is-worker';
 
 import { getClient, getDocument, getFilename, unwrapMedia } from './tglib/client';
 
@@ -63,49 +65,51 @@ function sortThumb(thumb: Api.TypePhotoSize) {
 }
 
 function chooseLargestThumb(thumbs: Api.TypePhotoSize[]) {
-    thumbs = [...thumbs].toSorted((a, b) => sortThumb(a) - sortThumb(b));
+    thumbs = thumbs.toSorted((a, b) => sortThumb(a) - sortThumb(b));
     return thumbs.pop();
 }
-
-export async function* streamThumbnail(client: TelegramClient, doc: Api.Document) {
+async function* streamThumbnail(client: TelegramClient, doc: Api.Document) {
     if ((doc.thumbs?.length ?? 0) > 0) {
         const size = chooseLargestThumb(doc.thumbs!);
         if (size instanceof Api.PhotoCachedSize || size instanceof Api.PhotoStrippedSize) {
             yield ExpandInlineBytes(size.bytes);
         } else {
-            yield* streamDocument(client, doc, size && 'type' in size ? size.type : '');
+            yield* streamDocument(client, doc, size && 'type' in size ? size.type : '', undefined, size && bigInt(sortThumb(size) - 1));
         }
         return;
     }
     throw new Error('no thumbnails available');
 }
-
-export async function* streamDocument(client: TelegramClient, obj: Api.Document, thumbSize = '', offset?: bigInt.BigInteger, limit?: bigInt.BigInteger) {
+async function* streamDocument(client: TelegramClient, obj: Api.Document, thumbSize = '', offset?: bigInt.BigInteger, limit?: bigInt.BigInteger) {
     const requestSize = 512 * 1024; // MAX_CHUNK_SIZE
-    let skip = offset ? offset.mod(requestSize).toJSNumber() : 0;
-    const alignedOffset = offset?.subtract(skip);
+    const windowSize = 4 * requestSize;
+    const location = new Api.InputDocumentFileLocation({
+        id: obj.id,
+        accessHash: obj.accessHash,
+        fileReference: obj.fileReference,
+        thumbSize,
+    });
+    const start = offset?.toJSNumber() ?? 0;
+    const end = limit ? limit.toJSNumber() + 1 : obj.size.toJSNumber();
+    let position = start - (start % requestSize);
     // console.log('starting iterDownload');
-    const chunks = client.iterDownload(
-        new Api.InputDocumentFileLocation({
-            id: obj.id,
-            accessHash: obj.accessHash,
-            fileReference: obj.fileReference,
-            thumbSize,
-        }),
-        {
-            requestSize,
-            dcId: obj.dcId,
-            offset: alignedOffset,
-            limit: limit && alignedOffset ? limit.subtract(alignedOffset).add(1).valueOf() : undefined,
+    while (position < end) {
+        // oxlint-disable-next-line no-await-in-loop -- teleproto shares one download budget between streams, so every window must complete even if its reader is paused
+        const chunks = await Array.fromAsync(
+            client.iterDownload(location, {
+                requestSize,
+                dcId: obj.dcId,
+                offset: position,
+                limit: Math.min(windowSize, end - position),
+            })
+        );
+        if (chunks.length === 0) {
+            break;
         }
-    );
-    for await (const chunk of chunks) {
-        if (skip >= chunk.length) {
-            skip -= chunk.length;
-            continue;
+        for (const chunk of chunks) {
+            yield chunk.subarray(Math.max(0, start - position), end - position);
+            position += chunk.length;
         }
-        yield skip ? chunk.subarray(skip) : chunk;
-        skip = 0;
     }
 }
 
@@ -117,21 +121,37 @@ function parseRange(range: string, length: bigInt.BigInteger) {
     if (typ !== 'bytes') {
         throw new InvalidParameterError(`unsupported range: ${typ}`);
     }
+    if (!segstr || length.lesserOrEquals(0)) {
+        return;
+    }
     const segs = segstr.split(',').map((s) => s.trim());
     const parsedSegs: bigInt.BigInteger[][] = [];
     for (const seg of segs) {
-        const range = seg
-            .split('-', 2)
-            .filter((v) => !!v)
-            .map((v) => bigInt(v));
-        if (range.length < 2) {
-            if (seg.startsWith('-')) {
-                range.unshift(bigInt(0));
-            } else {
-                range.push(length.subtract(bigInt(1)));
-            }
+        const match = seg.match(/^(\d*)-(\d*)$/);
+        if (!match || (!match[1] && !match[2])) {
+            return;
         }
-        parsedSegs.push(range);
+        const last = length.subtract(1);
+        let start: bigInt.BigInteger;
+        let end: bigInt.BigInteger;
+        if (match[1]) {
+            start = bigInt(match[1]);
+            end = match[2] ? bigInt(match[2]) : last;
+            if (start.greaterOrEquals(length) || end.lesser(start)) {
+                return;
+            }
+            if (end.greater(last)) {
+                end = last;
+            }
+        } else {
+            const suffix = bigInt(match[2]);
+            if (suffix.isZero()) {
+                return;
+            }
+            start = suffix.greater(length) ? bigInt(0) : length.subtract(suffix);
+            end = last;
+        }
+        parsedSegs.push([start, end]);
     }
     return parsedSegs;
 }
@@ -139,10 +159,15 @@ function parseRange(range: string, length: bigInt.BigInteger) {
 export async function configureMiddlewares(ctx: Context) {
     // media is too heavy to cache in memory or redis, and lock-up is not needed
     await cacheModule.set(ctx.get('cacheControlKey'), '0', config.cache.requestTimeout);
-    ctx.req.raw.headers.delete('Accept-Encoding'); // avoid hono compress() middleware detecting Accept-Encoding on req
+    // Workers have no compress() middleware and their request headers are immutable
+    if (!isWorker) {
+        ctx.req.raw.headers.delete('Accept-Encoding'); // avoid hono compress() middleware detecting Accept-Encoding on req
+    }
 }
-
 function streamResponse(c: Context, bodyIter: AsyncGenerator<Buffer>) {
+    if (c.req.method === 'HEAD') {
+        return c.body(null);
+    }
     return stream(c, async (stream) => {
         let aborted = false;
         stream.onAbort(() => {
@@ -156,7 +181,6 @@ function streamResponse(c: Context, bodyIter: AsyncGenerator<Buffer>) {
             // console.log(`writing ${chunk.length / 1024}kB`);
             await stream.write(chunk);
         }
-        // console.log(`done streamResponse`);
     });
 }
 
@@ -206,7 +230,8 @@ export async function handleMedia(media: Api.TypeMessageMedia, client: TelegramC
 
         const rangeHeader = ctx.req.header('Range') ?? '';
         const range = parseRange(rangeHeader, doc.size);
-        if (range.length > 1) {
+        if (!range || range.length > 1) {
+            ctx.header('Content-Range', `bytes */${doc.size}`);
             return ctx.text('Not Satisfiable', 416);
         }
 
@@ -227,13 +252,16 @@ export async function handleMedia(media: Api.TypeMessageMedia, client: TelegramC
 
     return ctx.text(media.className, 415);
 }
-
-export default async function handler(ctx: Context) {
+async function handler(ctx: Context) {
     await configureMiddlewares(ctx);
     const client = await getClient();
 
     const { entityName, messageId } = ctx.req.param();
     const entity = await client.getInputEntity(entityName);
+    // only channel posts are served
+    if (!(entity instanceof Api.InputPeerChannel)) {
+        throw new NotFoundError(`${entityName} is not a channel`);
+    }
     const msgs = await client.getMessages(entity, {
         ids: [Number(messageId)],
     });

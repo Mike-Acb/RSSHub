@@ -1,6 +1,4 @@
-import dayjs from 'dayjs';
-
-import { parseDate } from '@/utils/parse-date';
+import { formatDate, parseDate, parseDateStrict } from '@/utils/time';
 
 interface ContextStatus {
     user: { name: string; screen_name: string };
@@ -37,7 +35,8 @@ export const renderConversationContext = (statuses: ContextStatus[], options: Co
         const text = helpers.formatText(status);
         const profile = `https://x.com/${status.user.screen_name}`;
         const name = options.authorNameBold ? `<strong>${status.user.name}</strong>` : status.user.name;
-        const time = dayjs(parseDate(status.created_at)).format('YYYY-MM-DD HH:mm');
+        const instant = parseDate(status.created_at) ?? parseDateStrict(status.created_at, 'ddd MMM DD HH:mm:ss ZZ YYYY');
+        const time = instant ? formatDate(instant, 'YYYY-MM-DD HH:mm', Temporal.Now.timeZoneId()) : '';
         const post = `<small>${link(profile, name)} · ${link(`${profile}/status/${status.id_str || status.conversation_id_str}`, time)}</small><br>${text}${helpers.formatMedia(status)}`;
         html += options.readable
             ? `<div class="rsshub-quote"><blockquote style='margin:8px 0 0;padding:2px 0 2px 12px;border-left:3px solid #80808060;'>${post}</blockquote></div>`

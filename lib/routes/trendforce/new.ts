@@ -5,10 +5,11 @@ import type { Context } from 'hono';
 import type { Data, DataItem, Language, Route } from '@/types';
 import { ViewType } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { getRouteLimit } from '@/utils/route-limit';
+import { parseDate } from '@/utils/time';
 
-export const handler = async (ctx: Context): Promise<Data> => {
-    const limit = Number(ctx.req.query('limit') ?? '10');
+const handler = async (ctx: Context): Promise<Data> => {
+    const limit = getRouteLimit(ctx, 10);
 
     const apiSlug = 'wp-json/wp/v2';
     const baseUrl = 'https://www.trendforce.com';
@@ -48,12 +49,11 @@ export const handler = async (ctx: Context): Promise<Data> => {
             })) ?? [];
         const guid: string = item.guid?.rendered ?? item.guid;
         const image: string | undefined = item._embedded?.['wp:featuredmedia']?.[0].source_url ?? undefined;
-        const updated: number | string = item.modified_gmt ?? pubDate;
-
+        const updated: number | string = item.modified_gmt;
         const processedItem: DataItem = {
             title,
             description,
-            pubDate: pubDate ? parseDate(pubDate) : undefined,
+            pubDate: parseDate(`${pubDate}Z`),
             link: linkUrl ?? guid,
             category: categories,
             author: authors,
@@ -61,11 +61,11 @@ export const handler = async (ctx: Context): Promise<Data> => {
             id: guid,
             content: {
                 html: description,
-                text: description,
+                text: $$.text(),
             },
             image,
             banner: image,
-            updated: updated ? parseDate(updated) : undefined,
+            updated: parseDate(`${updated}Z`),
             language,
         };
 
@@ -77,7 +77,6 @@ export const handler = async (ctx: Context): Promise<Data> => {
         description: $('meta[property="og:description"]').attr('content'),
         link: targetUrl,
         item: items,
-        allowEmpty: true,
         image: $('meta[property="og:image"]').attr('content'),
         author: $('meta[property="og:site_name"]').attr('content'),
         language,

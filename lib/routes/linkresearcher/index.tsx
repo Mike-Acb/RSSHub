@@ -2,17 +2,18 @@ import crypto from 'node:crypto';
 
 import type { Context } from 'hono';
 import { renderToString } from 'hono/jsx/dom/server';
+import pMap from 'p-map';
 
 import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Data, DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import type { DetailResponse, SearchResultItem } from './types';
 
-const renderBilingual = (zh, en) =>
+const renderBilingual = (zh: string[] = [], en: string[]) =>
     renderToString(
         <>
             {en.map((enText, index) => (
@@ -27,6 +28,15 @@ const renderBilingual = (zh, en) =>
 
 const baseURL = 'https://www.linkresearcher.com';
 const apiURL = `${baseURL}/api`;
+
+// the key the site's commonsChunk.js derives to sign its API requests
+const signKey = 'saKwweO00iS44mW8';
+const sign = () => {
+    const nonce = crypto.randomUUID();
+    const timestamp = Temporal.Now.instant().epochMilliseconds;
+    const cipher = crypto.createCipheriv('aes-128-ecb', signKey, null);
+    return { signData: cipher.update(`${nonce}&${timestamp}`, 'utf8', 'hex') + cipher.final('hex'), nonce, timestamp };
+};
 
 const categoryMap = { theses: '论文', information: '新闻', careers: '职业' } as const;
 const isCategory = (value: string): value is keyof typeof categoryMap => Object.hasOwn(categoryMap, value);
@@ -95,6 +105,7 @@ async function handler(ctx: Context): Promise<Data> {
             cookie: `XSRF-TOKEN=${token}`,
         },
         params: {
+            ...sign(),
             from: 0,
             size: 20,
             type: category === 'careers' ? 'CAREER' : 'SEARCH',
@@ -105,12 +116,14 @@ async function handler(ctx: Context): Promise<Data> {
         },
     });
 
-    const items = await Promise.all(
-        pageResponse.hits.map((item) => {
+    const items = await pMap(
+        pageResponse.hits,
+        (item) => {
             const link = `${baseURL}/${category}/${item.id}`;
             return cache.tryGet(link, async () => {
                 const response = await ofetch<DetailResponse>(`${apiURL}/${category === 'theses' ? 'theses' : 'information'}/${item.id}`, {
                     responseType: 'json',
+                    params: sign(),
                 });
 
                 const dataItem: DataItem = {
@@ -118,7 +131,8 @@ async function handler(ctx: Context): Promise<Data> {
                     pubDate: parseDate(response.onlineTime),
                     link,
                     image: response.cover,
-                    description: 'zhTextList' in response && 'enTextList' in response ? renderBilingual(response.zhTextList, response.enTextList) : response.content,
+                    category: response.tags,
+                    description: 'zhTextList' in response && 'enTextList' in response && response.enTextList.length > 0 ? renderBilingual(response.zhTextList, response.enTextList) : response.content,
                 };
 
                 if ('paperList' in response) {
@@ -129,7 +143,8 @@ async function handler(ctx: Context): Promise<Data> {
 
                 return dataItem;
             });
-        })
+        },
+        { concurrency: 3 }
     );
 
     return {

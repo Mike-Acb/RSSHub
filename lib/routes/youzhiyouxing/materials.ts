@@ -1,10 +1,11 @@
 import { load } from 'cheerio';
+import pMap from 'p-map';
 
 import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import cache from '@/utils/cache';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const columns: Array<{ value: string; label: string }> = [
     { value: '0', label: '全部' },
@@ -28,7 +29,7 @@ const columns: Array<{ value: string; label: string }> = [
     { value: '19', label: '夸下海口' },
 ];
 
-const columnNames = Object.fromEntries(columns.map(({ value, label }) => [value, label])) as Record<string, string>;
+const columnNames: Record<string, string> = Object.fromEntries(columns.map(({ value, label }) => [value, label]));
 
 export const route: Route = {
     path: '/materials/:id?',
@@ -76,22 +77,25 @@ async function handler(ctx) {
 
     const $ = load(response.data);
 
-    let items = $('a.article-card[id^="material-"]')
+    let items = $('.article-card[id^="material-"]')
         .toArray()
         .map((item): DataItem => {
             const $item = $(item);
 
             return {
                 title: $item.find('h3').text(),
-                link: `${rootUrl}${$item.attr('href')}`,
-                author: $item.find('.article-column').text(),
-                pubDate: parseDate($item.find('.article-meta time').text(), ['YYYY年M月D日', 'M月D日']),
+                link: `${rootUrl}${$item.find('a.article-link').attr('href')}`,
+                category: $item
+                    .find('.article-column')
+                    .toArray()
+                    .map((column) => $(column).text()),
             };
         });
 
-    items = await Promise.all(
-        items.map((item) =>
-            cache.tryGet(item.link!, async () => {
+    items = await pMap(
+        items,
+        async (item) => {
+            const detail = await cache.tryGet(`youzhiyouxing:article:${item.link}`, async () => {
                 const detailResponse = await got({
                     method: 'get',
                     url: item.link,
@@ -99,14 +103,16 @@ async function handler(ctx) {
 
                 const content = load(detailResponse.data);
 
-                item.description = content('#zx-material-marker-root')
-                    .html()!
-                    .replaceAll(/(<img.*?) src(=.*?>)/g, '$1 data$2')
-                    .replaceAll(/(<img.*?) data-src(=.*?>)/g, '$1 src$2');
+                return {
+                    description: content('#zx-material-marker-root').html()!,
+                    author: content('meta[property="article:author"]').attr('content'),
+                    pubDate: parseDate(content('meta[property="article:published_time"]').attr('content')!, 8),
+                };
+            });
 
-                return item;
-            })
-        )
+            return { ...item, ...detail };
+        },
+        { concurrency: 3, stopOnError: false }
     );
 
     const columnId = id === '' ? '0' : id;

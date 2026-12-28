@@ -2,7 +2,7 @@ import { config } from '@/config';
 import type { Route } from '@/types';
 import { ViewType } from '@/types';
 import got from '@/utils/got';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/topics/:type',
@@ -60,7 +60,7 @@ async function handler(ctx) {
         description: `V2EX-${title}`,
         item: data.map((item) => ({
             title: item.title,
-            description: `${item.member.username}: ${item.content_rendered}`,
+            description: item.content_rendered,
             content: { text: item.content, html: item.content_rendered },
             pubDate: parseDate(item.created, 'X'),
             link: item.url,

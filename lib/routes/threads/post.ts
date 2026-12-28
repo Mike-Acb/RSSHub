@@ -5,7 +5,7 @@ import type { Context } from 'hono';
 import type { Route } from '@/types';
 import { ViewType } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 import { buildContent, parseRouteOptions, profileUrl, threadUrl } from './utils';
 
@@ -74,7 +74,7 @@ async function handler(ctx: Context) {
     });
 
     return {
-        title: `@${post.user?.username}: ${post.caption?.text.split('\n', 1)[0] ?? ''}`,
+        title: `@${post.user?.username}: ${post.caption?.text ?? ''}`,
         link,
         image: post.user?.profile_pic_url,
         item: items,

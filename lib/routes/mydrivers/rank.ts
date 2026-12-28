@@ -1,7 +1,9 @@
 import { load } from 'cheerio';
 
+import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import got from '@/utils/got';
+import { getRouteLimit } from '@/utils/route-limit';
 
 import { getInfo, processItems, rootUrl } from './util';
 
@@ -35,7 +37,10 @@ export const route: Route = {
 
 async function handler(ctx) {
     const { range = '0' } = ctx.req.param();
-    const limit = ctx.req.query('limit') ? Number(ctx.req.query('limit')) : 10;
+    if (!['0', '1', '2'].includes(range)) {
+        throw new InvalidParameterError('Invalid ranking range. Use 0 for the last 24 hours, 1 for this week, or 2 for this month.');
+    }
+    const limit = getRouteLimit(ctx, 10);
 
     const currentUrl = new URL('newsclass.aspx?tid=1001', rootUrl).href;
 
@@ -45,7 +50,8 @@ async function handler(ctx) {
 
     const $ = load(response);
 
-    let items = $('.news_title a')
+    // The weekly and monthly lists come as bare links after a rank number
+    let items = $('.news_title a, em + a')
         .toArray()
         .filter((item) => /\/\d+\.html?/.test($(item).prop('href')!))
         .slice(0, limit)

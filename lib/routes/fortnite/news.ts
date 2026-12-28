@@ -5,7 +5,7 @@ import { renderYoutube } from '@/routes/youtube/utils';
 import type { DataItem, Language, Route } from '@/types';
 import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 const langs = ['ar', 'de', 'en-US', 'es-ES', 'es-MX', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru', 'tr', 'zh-Hans'];
 
@@ -60,6 +60,10 @@ export const route: Route = {
         .join(', ')}`,
 };
 
+type IndexObject = Record<`_${number}`, number>;
+
+const isIndexObject = (value: IndexObject | string | number | boolean): value is IndexObject => typeof value === 'object';
+
 const fetchData = async (path: string, lang: string) => {
     const values = await ofetch(`https://www.fortnite.com${path}.data`, {
         query: { lang },
@@ -73,8 +77,8 @@ const fetchData = async (path: string, lang: string) => {
         if (Array.isArray(value)) {
             return value.map((element) => get(element));
         }
-        if (typeof value === 'object') {
-            return Object.fromEntries(Object.entries(value).map(([key, index]) => [values[Number(key.slice(1))], get(index as number)]));
+        if (isIndexObject(value)) {
+            return Object.fromEntries(Object.entries(value).map(([key, index]) => [values[Number(key.slice(1))], get(index)]));
         }
         return value;
     };
@@ -144,7 +148,7 @@ const renderSection = (section) => {
         case 'ElementImageGallery':
             return section.images.map((image) => `<img src="${originalImage(image.url)}">`).join('');
         case 'ElementArticleVideoYouTube':
-            return renderYoutube(true, section.youTubeVideoId, undefined, undefined);
+            return renderYoutube(true, section.youTubeVideoId);
         case 'ElementArticleVideoEmbed':
             return `<video controls preload="metadata" src="${section.asset.url}"></video>`;
         default:

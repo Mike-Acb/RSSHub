@@ -1,8 +1,9 @@
 import InvalidParameterError from '@/errors/types/invalid-parameter';
 import type { Route } from '@/types';
 import cache from '@/utils/cache';
+import { getRouteLimit } from '@/utils/route-limit';
 
-import { getDetails, getSimple, getTorrents } from './util';
+import { getDetails, getTagGalleries, getTorrents } from './util';
 
 const supportedKeys = new Set(['parody', 'character', 'tag', 'artist', 'group', 'language', 'category']);
 
@@ -38,11 +39,12 @@ async function handler(ctx) {
         throw new InvalidParameterError('Unsupported key');
     }
 
-    const url = `https://nhentai.net/${key}/${keyword.toLowerCase().replace(' ', '-')}/`;
+    const slug = keyword.toLowerCase().replace(' ', '-');
+    const url = `https://nhentai.net/${key}/${slug}/`;
 
-    const simples = await getSimple(url);
+    const simples = await getTagGalleries(key, slug);
 
-    const limit = ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 5;
+    const limit = getRouteLimit(ctx, 5);
     let items = simples;
     if (mode === 'detail') {
         items = await getDetails(cache, simples, limit);

@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 
 import type { Route } from '@/types';
 import ofetch from '@/utils/ofetch';
-import { parseDate } from '@/utils/parse-date';
+import { parseDate } from '@/utils/time';
 
 export const route: Route = {
     path: '/user/:id',
@@ -34,14 +34,22 @@ async function handler(ctx: Context) {
         title: `${name} 的设计作品 - UI 中国`,
         link,
         description: intro,
-        item: data.data.list.map((item) => ({
-            title: item.name,
-            description: `${item.name}<br><img src="${item.picurl}">`,
-            link: `https://www.ui.cn/detail/${item.id}.html`,
-            guid: item.id,
-            pubDate: parseDate(item.createtime, 'X'),
-            category: item.tags.split(','),
-            image: item.picurl,
-        })),
+        item: data.data.list.map((item) => {
+            const pubDate = isOneOf(item.createtime, [undefined, null]) || item.createtime === '' ? undefined : parseDate(item.createtime, 'X');
+            return {
+                title: item.name,
+                description: `<img src="${item.picurl}">`,
+                link: `https://www.ui.cn/detail/${item.id}.html`,
+                guid: String(item.id),
+                pubDate,
+                category: item.tags?.split(','),
+                image: item.picurl,
+            };
+        }),
     };
+}
+
+function isOneOf<const T>(value: unknown, values: readonly T[]): value is T {
+    const candidates: readonly unknown[] = values;
+    return candidates.includes(value);
 }
